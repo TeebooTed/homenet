@@ -1,0 +1,32 @@
+# Builds the Homenet hand-out versions on GitHub's machines (PyInstaller can't cross-build, so each OS builds its own).
+# Run it from the repository's Actions tab ("Run workflow"); download the results from the run's Artifacts.
+name: build
+on:
+  workflow_dispatch:
+  push:
+    tags: ["v*"]
+jobs:
+  pyz:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - run: python packaging/build.py
+      - run: python dist/homenet.pyz --help
+      - run: cp packaging/run-mac.command packaging/run-linux.sh dist/   # install.sh is already there
+      - uses: actions/upload-artifact@v4
+        with: {name: homenet-mac-linux, path: dist/}
+  exe:
+    strategy:
+      matrix:
+        os: [windows-latest, macos-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - run: python -m pip install pyinstaller
+      - run: python packaging/build.py --exe
+      - uses: actions/upload-artifact@v4
+        with: {name: "Homenet-${{ runner.os }}", path: dist/}

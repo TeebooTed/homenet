@@ -1,0 +1,30 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.venv/
+venv/
+
+# Build outputs
+*.spec
+
+# Runtime data and caches (never commit household reports)
+homenet-checkups/
+.homenet/
+.homenet_audit/
+network-data-*.json
+tracker.json
+
+# Secrets / local config
+.env
+*.pem
+*.key
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+.ruff_cache/
