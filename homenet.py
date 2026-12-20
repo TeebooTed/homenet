@@ -61,7 +61,7 @@ def brand_header(title, tagline="Home network check-up"):
             f"<div><h1>{html.escape(title)}</h1><div class='by'>{html.escape(tagline)} · a project of nDessk</div></div></div>")
 
 
-VERSION = "3.3"
+VERSION = "3.3.1"
 SYSTEM = platform.system()  # 'Linux', 'Darwin', 'Windows'
 
 # Ports worth knowing about on a home network, and why.
@@ -4925,8 +4925,47 @@ def finish_scan(data, out_dir, home, compare_path=None, no_compare=False):
     return write_outputs(data, out_dir, compare_path=compare_path, no_compare=no_compare, mode="scan", home=home)
 
 
-def update_rooms(folder, rooms, placed, house, home, compare_path=None, no_compare=False):
-    """Add a Wi-Fi walk-around and/or device rooms to the household's latest check-up and rebuild its report."""
+def apply_layout_edits(data, tr, layout=None, renames=None):
+    """Apply room renames and moved squares from the window's home layout grid.
+
+    renames: [{"from": old, "to": new}], applied in order. layout: the grid as edited,
+    [{"name", "floor", "row", "col"}], one entry per room shown on it (already validated).
+    Renames carry through to the remembered layout, this visit's measured rooms and the rooms devices were
+    placed in (this visit's and earlier visits'), so nothing is left pointing at the old name."""
+    layout_mem = tr.setdefault("room_layout", {})
+    for rn in renames or []:
+        old, new = rn["from"], rn["to"]
+        ok, nk = old.lower(), new.lower()
+        if ok == nk and old == new:
+            continue
+        if ok != nk:
+            taken = set(layout_mem) | {str(r.get("room") or "").lower() for r in data.get("rooms") or []}
+            if nk in taken:
+                raise ValueError(f"There is already a room called {new}.")
+        if ok in layout_mem:
+            pos = layout_mem.pop(ok)
+            pos["name"] = new
+            layout_mem[nk] = pos
+        for r in data.get("rooms") or []:
+            if str(r.get("room") or "").lower() == ok:
+                r["room"] = new
+        for store in (data.get("device_rooms"), tr.get("device_rooms")):
+            for k, v in list((store or {}).items()):
+                if str(v or "").strip().lower() == ok:
+                    store[k] = new
+    for e in layout or []:
+        k = e["name"].lower()
+        pos = {"floor": e["floor"], "row": e["row"], "col": e["col"]}
+        prev = layout_mem.get(k) or {}
+        layout_mem[k] = dict(pos, name=prev.get("name") or e["name"])
+        for r in data.get("rooms") or []:
+            if str(r.get("room") or "").lower() == k:
+                r.update(pos)
+
+
+def update_rooms(folder, rooms, placed, house, home, compare_path=None, no_compare=False, layout=None, renames=None):
+    """Add a Wi-Fi walk-around and/or device rooms to the household's latest check-up and rebuild its report.
+    layout/renames: edits made on the home layout grid (see apply_layout_edits)."""
     tr0 = load_tracker(folder)
     if not tr0.get("visits"):
         raise ValueError("No check-ups yet for this household. Run a check-up first.")
@@ -4940,6 +4979,10 @@ def update_rooms(folder, rooms, placed, house, home, compare_path=None, no_compa
     d["rooms"] = [r for r in d.get("rooms") or [] if r["room"].lower() not in names] + list(rooms or [])
     if placed:
         d["device_rooms"] = {**(d.get("device_rooms") or {}), **placed}
+    if layout is not None or renames:
+        # after the rooms and placements sent by the window, so a rename also reaches those
+        apply_layout_edits(d, tr0, layout, renames)
+        save_tracker(folder, tr0)
     with open(src, "w", encoding="utf-8") as fh:
         json.dump(full, fh, indent=2, default=str)
     d["_kev"] = load_kev(offline=True)

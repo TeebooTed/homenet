@@ -52,7 +52,7 @@ Windows: use the `.exe` (see **Giving it to a friend** below), or run the file d
 
 1. Python 3 comes with Apple's Command Line Tools. Check with `python3 --version`; if macOS offers to install the tools, accept, or run `xcode-select --install`.
 2. Get the code: `git clone https://github.com/TeebooTed/homenet.git && cd homenet` (private repo, so git must be signed in to an account with access), or copy this folder over.
-3. `sh install.sh --yes`, then open a new Terminal window and run `homenet --version` (it should print `homenet 3.3`), then `homenet-gui` to open the browser window. If `homenet` isn't found, run `~/.local/bin/homenet --version`.
+3. `sh install.sh --yes`, then open a new Terminal window and run `homenet --version` (it should print `homenet 3.3.1`), then `homenet-gui` to open the browser window. If `homenet` isn't found, run `~/.local/bin/homenet --version`.
 4. The first scan may ask to let Terminal (or your terminal app) find devices on the **Local Network**: click **Allow**. Nearby Wi-Fi names need Location Services permission for the terminal app; without it macOS hides them and the lookalike-network check sees less.
 5. No administrator rights or `sudo` are needed.
 
@@ -61,7 +61,7 @@ Windows: use the `.exe` (see **Giving it to a friend** below), or run the file d
 1. `python3 --version` should be 3.8 or newer (install with `sudo apt install python3` if missing).
 2. Optional, so the check-up sees more: `sudo apt install iproute2 iputils-ping net-tools network-manager iw`. `ip` and `ping` find devices, `arp` (from `net-tools`) or `ip neigh` supplies MAC addresses, `nmcli` gives Wi-Fi details and nearby networks, and `iw` gives signal strength and WPS.
 3. `git clone https://github.com/TeebooTed/homenet.git && cd homenet`, then `sh install.sh --yes`.
-4. Open a new terminal and run `homenet --version` (it should print `homenet 3.3`), then `homenet-gui` to open the browser window, or `homenet --household "Home"` in the terminal.
+4. Open a new terminal and run `homenet --version` (it should print `homenet 3.3.1`), then `homenet-gui` to open the browser window, or `homenet --household "Home"` in the terminal.
 5. No `sudo` is needed to run Homenet.
 
 ## The window (easiest)
@@ -396,6 +396,12 @@ That needs Node.js and installs the pinned Tailwind version from `gui/package.js
 - Windows command output is read in English; on Windows set to another language, some Wi-Fi details may show as unknown.
 - If you hand out the Python files instead of the `.pyz`, send `homenet.py` and `homenet_gui.py` together; without `homenet_gui.py` it falls back to asking in the terminal.
 - Results land in the friend's own `homenet-checkups` folder. Ask them to send you `latest-report.html` (or the whole household folder) if they want your help.
+
+## Changes in 3.3.1 (edit the home layout)
+
+- **Move rooms by drag and drop:** on the home layout grid, in step 4 of a check-up and in **Rooms & map** for a household, drag a room to another square. Dropping it on an empty square moves it; dropping it on another room swaps the two, so no room is lost. On a touch screen, press and hold a room briefly, then drag it. Clicking squares to choose where a room is still works as before.
+- **Rename rooms:** each room square has a small pencil button. It turns the square into a text box; Enter or **Save** keeps the new name, Escape or **Cancel** leaves it. Empty names and names already used by another room are refused.
+- A rename also renames the room in the device placements, including ones from earlier visits. Moves and renames are saved with the rest of the answers (when the report is created, or with **Save and update the report** in **Rooms & map**), and the report, fridge sheet, fix guides and shareable report are rebuilt. The server checks the edited layout: names can't be empty or repeated, and two rooms can't share a square.
 
 ## Changes in 3.3 (find, fix guides, sharing)
 

@@ -347,9 +347,21 @@ function walkPanel(w) {
     for (const row of [2, 1, 0]) for (const col of [0, 1, 2]) {
       const on = sel && sel.floor === f && sel.row === row && sel.col === col;
       const name = byCell[`${f}-${row}-${col}`];
-      cells += `<button type="button" data-act="cell" data-f="${f}" data-r="${row}" data-c="${col}" aria-pressed="${!!on}"
-        aria-label="${esc(floorName(f, w.house))}, ${SPOT_ROW[row]} ${SPOT_COL[col]}${name ? ", " + esc(name) : ""}"
-        class="flex h-12 items-center justify-center overflow-hidden rounded-md px-1 text-center text-[11px] leading-tight ${on ? "bg-brand-600 font-semibold text-white" : name ? "bg-brand-50 text-brand-700 ring-1 ring-brand-100 hover:bg-brand-100" : "bg-slate-100 text-slate-400 hover:bg-slate-200"}">${esc(name || "")}</button>`;
+      const editing = name && w.renaming && w.renaming.key === name.toLowerCase();
+      const look = on ? "bg-brand-600 font-semibold text-white" : name ? "bg-brand-50 text-brand-700 ring-1 ring-brand-100 hover:bg-brand-100" : "bg-slate-100 text-slate-400 hover:bg-slate-200";
+      const label = `${esc(floorName(f, w.house))}, ${SPOT_ROW[row]} ${SPOT_COL[col]}${name ? ", " + esc(name) : ""}`;
+      if (editing) {
+        cells += `<div class="relative flex h-12 items-center rounded-md bg-white ring-2 ring-brand-600">
+          <input data-rename-input class="h-full w-full min-w-0 rounded-md bg-transparent px-1 text-center text-[11px] outline-none" maxlength="40"
+            value="${esc(w.renaming.value)}" aria-label="New name for ${esc(name)}" autocomplete="off"></div>`;
+        continue;
+      }
+      cells += `<div class="relative">
+        <button type="button" data-act="cell" data-f="${f}" data-r="${row}" data-c="${col}" aria-pressed="${!!on}"
+        aria-label="${label}${name ? ". Drag to move it, or use the pencil to rename it." : ""}"${name ? ` draggable="true" data-room="${esc(name)}"` : ""}
+        class="flex h-12 w-full items-center justify-center overflow-hidden rounded-md px-1 text-center text-[11px] leading-tight ${name ? "cursor-grab select-none active:cursor-grabbing" : ""} ${look}">${esc(name || "")}</button>
+        ${name ? `<button type="button" data-act="rename-room" data-room="${esc(name)}" draggable="false" title="Rename ${esc(name)}" aria-label="Rename ${esc(name)}"
+          class="absolute right-0 top-0 flex size-4 items-center justify-center rounded-bl-md rounded-tr-md bg-white/90 text-[10px] leading-none text-brand-700 shadow-sm ring-1 ring-brand-100 hover:bg-brand-600 hover:text-white">&#9998;</button>` : ""}</div>`;
     }
     return `<div><p class="mb-1.5 text-xs font-semibold text-slate-600">${esc(floorName(f, w.house))}</p>
       <div class="grid grid-cols-3 gap-1 rounded-lg p-1 ring-1 ring-slate-200">${cells}</div></div>`;
@@ -375,11 +387,158 @@ function walkPanel(w) {
       </div>
       <div><p class="flex justify-between text-[11px] font-medium uppercase tracking-wide text-slate-500"><span>Back</span></p>
         <div class="mt-1 space-y-3">${floors.map(grid).join("")}</div>
-        <p class="mt-1 flex justify-between text-[11px] font-medium uppercase tracking-wide text-slate-500"><span>Left</span><span>Front (street)</span><span>Right</span></p></div>
+        <p class="mt-1 flex justify-between text-[11px] font-medium uppercase tracking-wide text-slate-500"><span>Left</span><span>Front (street)</span><span>Right</span></p>
+        ${Object.keys(byCell).length ? `<p class="mt-2 text-[11px] leading-snug text-slate-500">Drag a room to move it (dropping it on another room swaps them). Tap &#9998; to rename it.</p>` : ""}
+        ${w.renaming ? `<div class="mt-2 flex gap-1"><button type="button" class="rounded-md bg-brand-600 px-2 py-1 text-xs font-semibold text-white" data-act="rename-save">Save</button>
+          <button type="button" class="rounded-md bg-white px-2 py-1 text-xs font-semibold text-slate-700 ring-1 ring-slate-300" data-act="rename-cancel">Cancel</button></div>` : ""}</div>
     </div>
     ${w.rooms.length ? `<h3 class="mt-6 text-sm font-semibold text-slate-800">Measured this time</h3><ul class="divide-y divide-slate-100">${list}</ul>` : ""}
   </div>`;
 }
+
+// ---- editing the home layout grid: drag a room to move it (or swap with another), rename it with the pencil
+function layoutRooms(w) {
+  // rooms shown on the grid, by lower-case name; a room measured this time wins over its remembered spot
+  const map = new Map();
+  Object.values(w.layout || {}).forEach((p) => {
+    if (p && p.floor != null && p.name) map.set(String(p.name).toLowerCase(), { name: p.name, floor: String(p.floor), row: Number(p.row), col: Number(p.col) });
+  });
+  (w.rooms || []).forEach((r) => {
+    if (r.floor != null) map.set(r.room.toLowerCase(), { name: r.room, floor: String(r.floor), row: Number(r.row), col: Number(r.col) });
+  });
+  return [...map.values()];
+}
+
+function layoutPayload(w) {
+  return layoutRooms(w).map((r) => ({ name: r.name, floor: r.floor, row: r.row, col: r.col }));
+}
+
+function setRoomPos(w, name, pos) {
+  const k = name.toLowerCase();
+  let found = false;
+  (w.rooms || []).forEach((r) => { if (r.room.toLowerCase() === k) { Object.assign(r, pos); found = true; } });
+  const lp = (w.layout || {})[k];
+  if (lp) { Object.assign(lp, pos); found = true; }
+  if (!found) w.layout[k] = Object.assign({ name }, pos);
+}
+
+function roomAt(w, f, row, col) {
+  return layoutRooms(w).find((r) => r.floor === String(f) && r.row === Number(row) && r.col === Number(col)) || null;
+}
+
+function moveRoom(w, name, target) {
+  const src = layoutRooms(w).find((r) => r.name.toLowerCase() === String(name).toLowerCase());
+  if (!src) return;
+  const to = { floor: String(target.floor), row: Number(target.row), col: Number(target.col) };
+  if (src.floor === to.floor && src.row === to.row && src.col === to.col) return;
+  const other = roomAt(w, to.floor, to.row, to.col);
+  if (other && other.name.toLowerCase() !== src.name.toLowerCase()) {
+    setRoomPos(w, other.name, { floor: src.floor, row: src.row, col: src.col });  // swap: never overwrite a room
+    toast(`${src.name} and ${other.name} swapped places.`);
+  } else {
+    toast(`${src.name} moved.`);
+  }
+  setRoomPos(w, src.name, to);
+  if (w.sel && String(w.sel.floor) === src.floor && Number(w.sel.row) === src.row && Number(w.sel.col) === src.col) w.sel = null;
+  render();
+}
+
+function knownRoomNames(w) {
+  return new Set([...layoutRooms(w).map((r) => r.name.toLowerCase()), ...(w.rooms || []).map((r) => r.room.toLowerCase()),
+    ...Object.values(w.layout || {}).map((p) => String(p.name || "").toLowerCase())]);
+}
+
+function renameRoom(w, oldName, raw) {
+  const name = String(raw || "").trim().slice(0, 40);
+  const ok = oldName.toLowerCase();
+  if (!name) { toast("Type a name for the room.", "error"); return false; }
+  if (name === oldName) return true;
+  if (name.toLowerCase() !== ok && knownRoomNames(w).has(name.toLowerCase())) {
+    toast(`There is already a room called ${name}.`, "error");
+    return false;
+  }
+  const nk = name.toLowerCase();
+  (w.rooms || []).forEach((r) => { if (r.room.toLowerCase() === ok) r.room = name; });
+  const lp = (w.layout || {})[ok];
+  if (lp) { delete w.layout[ok]; lp.name = name; w.layout[nk] = lp; }
+  Object.keys(w.placed || {}).forEach((k) => { if (String(w.placed[k] || "").trim().toLowerCase() === ok) w.placed[k] = name; });
+  if (w.roomName && w.roomName.trim().toLowerCase() === ok) w.roomName = name;
+  // remember the rename from the original name, so saving updates stored rooms and device placements
+  w.renames = w.renames || [];
+  const prev = w.renames.find((x) => x.to.toLowerCase() === ok);
+  if (prev) prev.to = name; else w.renames.push({ from: oldName, to: name });
+  w.renames = w.renames.filter((x) => x.from !== x.to);
+  fillRoomList(w);
+  return true;
+}
+
+const DROP_ON = ["ring-2", "ring-brand-600", "bg-brand-100"];
+let dragRoom = null, dragMoved = false;
+function cellOf(el) { return el && el.closest ? el.closest('[data-act="cell"]') : null; }
+document.addEventListener("dragstart", (e) => {
+  const el = cellOf(e.target);
+  if (!el || !el.dataset.room || !S.w) { return; }
+  dragRoom = el.dataset.room; dragMoved = false;
+  e.dataTransfer.effectAllowed = "move";
+  try { e.dataTransfer.setData("text/plain", dragRoom); } catch (err) { /* older browsers */ }
+});
+document.addEventListener("dragover", (e) => {
+  const el = cellOf(e.target);
+  if (!dragRoom || !el) return;
+  e.preventDefault();
+  e.dataTransfer.dropEffect = "move";
+  el.classList.add(...DROP_ON);
+});
+document.addEventListener("dragleave", (e) => {
+  const el = cellOf(e.target);
+  if (el && !(e.relatedTarget && el.contains(e.relatedTarget))) el.classList.remove(...DROP_ON);
+});
+document.addEventListener("drop", (e) => {
+  const el = cellOf(e.target);
+  if (!dragRoom || !el || !S.w) return;
+  e.preventDefault();
+  el.classList.remove(...DROP_ON);
+  const name = dragRoom; dragRoom = null; dragMoved = true;
+  moveRoom(S.w, name, { floor: el.dataset.f, row: el.dataset.r, col: el.dataset.c });
+});
+document.addEventListener("dragend", () => {
+  dragRoom = null;
+  document.querySelectorAll("." + DROP_ON[0]).forEach((el) => el.classList.remove(...DROP_ON));
+  setTimeout(() => { dragMoved = false; }, 0);
+});
+
+// touch screens: press and hold a room briefly, then drag it to another square
+let touch = null;
+document.addEventListener("pointerdown", (e) => {
+  if (e.pointerType !== "touch") return;
+  const el = cellOf(e.target);
+  if (!el || !el.dataset.room || (e.target.closest && e.target.closest('[data-act="rename-room"]'))) return;
+  touch = { name: el.dataset.room, x: e.clientX, y: e.clientY, active: false, timer: setTimeout(() => { if (touch) touch.active = true; }, 250) };
+});
+document.addEventListener("pointermove", (e) => {
+  if (!touch || e.pointerType !== "touch") return;
+  if (!touch.active && Math.hypot(e.clientX - touch.x, e.clientY - touch.y) > 12) { clearTimeout(touch.timer); touch = null; return; }
+  if (!touch.active) return;
+  e.preventDefault();
+  document.querySelectorAll('[data-act="cell"]').forEach((c) => c.classList.remove(...DROP_ON));
+  const over = cellOf(document.elementFromPoint(e.clientX, e.clientY));
+  if (over) over.classList.add(...DROP_ON);
+}, { passive: false });
+document.addEventListener("pointerup", (e) => {
+  if (!touch || e.pointerType !== "touch") return;
+  clearTimeout(touch.timer);
+  const t = touch; touch = null;
+  if (!t.active) return;
+  document.querySelectorAll('[data-act="cell"]').forEach((c) => c.classList.remove(...DROP_ON));
+  const over = cellOf(document.elementFromPoint(e.clientX, e.clientY));
+  dragMoved = true;
+  if (over && S.w) moveRoom(S.w, t.name, { floor: over.dataset.f, row: over.dataset.r, col: over.dataset.c });
+  setTimeout(() => { dragMoved = false; }, 0);
+});
+document.addEventListener("pointercancel", () => { if (touch) clearTimeout(touch.timer); touch = null; });
+
+function renameInput() { return document.querySelector("[data-rename-input]"); }
+function focusRename() { const i = renameInput(); if (i) { i.focus(); i.select(); } }
 
 function placePanel(w, devices) {
   const rows = devices.map((d) => `<li class="grid gap-2 py-3 sm:grid-cols-[1fr_14rem] sm:items-center">
@@ -633,6 +792,14 @@ async function findClose(quiet) {
 }
 
 document.addEventListener("input", (e) => { if (S.find && e.target.dataset.fd) S.find[e.target.dataset.fd] = e.target.value; });
+document.addEventListener("input", (e) => {
+  if (e.target.matches && e.target.matches("[data-rename-input]") && S.w && S.w.renaming) S.w.renaming.value = e.target.value;
+});
+document.addEventListener("keydown", (e) => {
+  if (!(e.target.matches && e.target.matches("[data-rename-input]")) || !S.w || !S.w.renaming) return;
+  if (e.key === "Enter") { e.preventDefault(); ACT["rename-save"](); }
+  else if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); ACT["rename-cancel"](); }
+});
 document.addEventListener("keydown", (e) => { if (e.key === "Escape" && S.find) findClose(); });
 document.addEventListener("toggle", (e) => { const k = e.target.dataset && e.target.dataset.remember; if (k) S[k] = e.target.open; }, true);
 
@@ -653,7 +820,7 @@ function walkStore(house, layout, devices) {
   const placed = {};
   devices.forEach((d) => { if (d.guess) placed[d.key] = d.guess; });
   const w = { house: house ? { floors: house.floors || 1, basement: !!house.basement } : { floors: 1, basement: false },
-    layout: layout || {}, rooms: [], placed, sel: null, roomName: "", measuring: false };
+    layout: layout || {}, rooms: [], placed, sel: null, roomName: "", measuring: false, renames: [], renaming: null };
   fillRoomList(w);
   return w;
 }
@@ -800,6 +967,8 @@ const ACT = {
     render();
   },
   cell(el) {
+    if (dragMoved) return;  // the click that ends a drag isn't a selection
+    if (S.w.renaming) S.w.renaming = null;
     const s = { floor: el.dataset.f, row: Number(el.dataset.r), col: Number(el.dataset.c) };
     const same = S.w.sel && S.w.sel.floor === s.floor && S.w.sel.row === s.row && S.w.sel.col === s.col;
     S.w.sel = same ? null : s;
@@ -821,6 +990,19 @@ const ACT = {
     w.measuring = false; render();
     const inp = document.getElementById("roomname"); if (inp) inp.focus();
   },
+  "rename-room"(el) {
+    S.w.renaming = { key: el.dataset.room.toLowerCase(), name: el.dataset.room, value: el.dataset.room };
+    render();
+    focusRename();
+  },
+  "rename-save"() {
+    const w = S.w, r = w && w.renaming;
+    if (!r) return;
+    const inp = renameInput();
+    if (renameRoom(w, r.name, inp ? inp.value : r.value)) { w.renaming = null; render(); }
+    else focusRename();
+  },
+  "rename-cancel"() { if (S.w) { S.w.renaming = null; render(); } },
   "rm-room"(el) { S.w.rooms.splice(Number(el.dataset.n), 1); render(); },
   async guest() {
     try { await api("/api/guest", {}); } catch (e) { toast(e.message, "error"); return; }
@@ -829,7 +1011,8 @@ const ACT = {
   async finish() {
     const w = S.w;
     try {
-      await api("/api/finish", { labels: w.labels, router_brand: w.brand, house: w.house, rooms: w.rooms, device_rooms: w.placed, answers: w.answers });
+      await api("/api/finish", { labels: w.labels, router_brand: w.brand, house: w.house, rooms: w.rooms, device_rooms: w.placed, answers: w.answers,
+        layout: layoutPayload(w), renames: w.renames || [] });
     } catch (e) { toast(e.message, "error"); return; }
     pollJob("finish", async (res) => {
       S.review = null;
@@ -869,7 +1052,7 @@ const ACT = {
   async "save-rooms"() {
     S.busy = true; render();
     try {
-      S.hh = await api(`/api/household/${encodeURIComponent(S.hh.slug)}/rooms`, { rooms: S.w.rooms, device_rooms: S.w.placed, house: S.w.house });
+      S.hh = await api(`/api/household/${encodeURIComponent(S.hh.slug)}/rooms`, { rooms: S.w.rooms, device_rooms: S.w.placed, house: S.w.house, layout: layoutPayload(S.w), renames: S.w.renames || [] });
       S.busy = false; S.banner = "Rooms saved. The report's home map is updated."; go("household");
     } catch (e) { S.busy = false; render(); toast(e.message, "error"); }
   },
@@ -881,6 +1064,7 @@ document.addEventListener("click", (e) => {
   if (el.dataset.act === "find-close-bg" && e.target !== el) return;  // a click inside the pop-up, not on the backdrop
   const fn = ACT[el.dataset.act];
   if (!fn) return;
+  if (dragMoved && el.dataset.act === "cell") { dragMoved = false; return; }
   e.preventDefault();
   Promise.resolve(fn(el, e)).catch((er) => toast(er.message, "error"));
 });
