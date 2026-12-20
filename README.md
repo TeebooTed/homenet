@@ -48,7 +48,7 @@ Afterwards:
 
 Windows: use the `.exe` (see **Giving it to a friend** below), or run the file directly with Python.
 
-### macOS on Apple Silicon (M1 Mac mini)
+### macOS (Apple Silicon and Intel)
 
 1. Python 3 comes with Apple's Command Line Tools. Check with `python3 --version`; if macOS offers to install the tools, accept, or run `xcode-select --install`.
 2. Get the code: `git clone https://github.com/TeebooTed/homenet.git && cd homenet`, or copy this folder over.
@@ -56,13 +56,32 @@ Windows: use the `.exe` (see **Giving it to a friend** below), or run the file d
 4. The first scan may ask to let Terminal (or your terminal app) find devices on the **Local Network**: click **Allow**. Nearby Wi-Fi names need Location Services permission for the terminal app; without it macOS hides them and the lookalike-network check sees less.
 5. No administrator rights or `sudo` are needed.
 
-### Linux (ThinkPad T480s, Ubuntu or similar)
+### Linux (supported distributions)
 
-1. `python3 --version` should be 3.8 or newer (install with `sudo apt install python3` if missing).
-2. Optional, so the check-up sees more: `sudo apt install iproute2 iputils-ping net-tools network-manager iw`. `ip` and `ping` find devices, `arp` (from `net-tools`) or `ip neigh` supplies MAC addresses, `nmcli` gives Wi-Fi details and nearby networks, and `iw` gives signal strength and WPS.
-3. `git clone https://github.com/TeebooTed/homenet.git && cd homenet`, then `sh install.sh --yes`.
-4. Open a new terminal and run `homenet --version` (it should print `homenet 3.3.1`), then `homenet-gui` to open the browser window, or `homenet --household "Home"` in the terminal.
-5. No `sudo` is needed to run Homenet.
+Homenet uses only the Python 3.8+ standard library and standard Linux networking utilities (`ip`, `ping`, `nmcli`, `iw`, and optionally `arp` and `resolvectl`). No `sudo` or third-party Python packages are needed to run it. It works on any modern Linux distribution with Python 3.8+, including:
+
+| Family | Supported distributions | Optional tools for full Wi-Fi & LAN checks |
+| --- | --- | --- |
+| **Debian / Ubuntu** | Ubuntu 20.04+, Debian 11+, Linux Mint, Pop!_OS, Zorin OS, elementary OS, MX Linux, Raspberry Pi OS | `sudo apt install python3 iproute2 iputils-ping network-manager iw net-tools` |
+| **Fedora / RHEL** | Fedora, RHEL 9+, Rocky Linux, AlmaLinux, CentOS Stream, Nobara | `sudo dnf install python3 iproute iputils NetworkManager iw net-tools` |
+| **Arch** | Arch Linux, Manjaro, EndeavourOS, Garuda, CachyOS, SteamOS | `sudo pacman -S python iproute2 iputils networkmanager iw net-tools` |
+| **openSUSE** | openSUSE Tumbleweed, openSUSE Leap 15+ | `sudo zypper install python3 iproute2 iputils NetworkManager iw net-tools` |
+| **Alpine** | Alpine Linux 3.13+ | `sudo apk add python3 iproute2 iputils networkmanager-cli iw net-tools` |
+| **Void** | Void Linux | `sudo xbps-install -S python3 iproute2 iputils NetworkManager iw net-tools` |
+| **Gentoo** | Gentoo Linux | `emerge dev-lang/python sys-apps/iproute2 net-misc/iputils net-misc/networkmanager net-wireless/iw` |
+| **NixOS** | NixOS | Include `python3`, `iproute2`, `iputils`, `networkmanager`, `iw` in `environment.systemPackages` (or `nix-shell -p ...`) |
+
+What each optional tool adds:
+- `ip` (`iproute2`) and `ping` (`iputils`) find devices, gateway, subnet, and IPv4/IPv6 neighbors (`arp` from `net-tools` is an optional fallback for MAC addresses).
+- `nmcli` (NetworkManager) reads Wi-Fi details and scans nearby networks (for lookalike Wi-Fi checks).
+- `iw` measures Wi-Fi signal strength (dBm) for the room-by-room home map and checks for WPS.
+- Minimal or server distros without NetworkManager still run full device, port, UPnP, IPv6, DNS, and internet-exposure checks.
+- **Note on WSL:** Windows Subsystem for Linux uses a virtualized network adapter and cannot see your Wi-Fi or local LAN directly—on Windows, run `Homenet.exe` or `python homenet.py` natively instead.
+
+Install steps on Linux:
+1. Check `python3 --version` is 3.8 or newer, and optionally install the tools for your distro above.
+2. `git clone https://github.com/TeebooTed/homenet.git && cd homenet`, then `sh install.sh --yes`.
+3. Open a new terminal and run `homenet --version` (it should print `homenet 3.3.1`), then `homenet-gui` to open the browser window, or `homenet --household "Home"` in the terminal.
 
 ## The window (easiest)
 
