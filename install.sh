@@ -29,7 +29,7 @@ say() { printf '%s\n' "$*"; }
 
 if [ "$ACTION" = uninstall ]; then
     rm -f "$BIN_DIR/$APP" "$BIN_DIR/$APP-gui" "$BIN_DIR/$OLD_APP"
-    rm -rf "$LIB_DIR" "$DATA_HOME/$OLD_APP"
+    rm -rf "${LIB_DIR:?}" "${DATA_HOME:?}/$OLD_APP"
     say "Removed $APP. Household reports in ~/homenet-checkups were kept; delete that folder yourself if you want them gone."
     exit 0
 fi
@@ -90,7 +90,7 @@ LAUNCHER
 chmod 755 "$BIN_DIR/$APP-gui"
 # tidy an install made under the old name
 if [ -e "$BIN_DIR/$OLD_APP" ] || [ -d "$DATA_HOME/$OLD_APP" ]; then
-    rm -f "$BIN_DIR/$OLD_APP"; rm -rf "$DATA_HOME/$OLD_APP"
+    rm -f "$BIN_DIR/$OLD_APP"; rm -rf "${DATA_HOME:?}/$OLD_APP"
     say "Replaced the older '$OLD_APP' install."
 fi
 VERSION=$("$BIN_DIR/$APP" --version 2>/dev/null || echo "$APP")

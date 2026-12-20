@@ -61,7 +61,7 @@ def brand_header(title, tagline="Home network check-up"):
             f"<div><h1>{html.escape(title)}</h1><div class='by'>{html.escape(tagline)} · a project of nDessk</div></div></div>")
 
 
-VERSION = "3.2"
+VERSION = "3.2.1"
 SYSTEM = platform.system()  # 'Linux', 'Darwin', 'Windows'
 
 # Ports worth knowing about on a home network, and why.
@@ -372,14 +372,24 @@ def scan_ports(ip):
 # self-signed certificates, so all local HTTP uses this opener.
 _INSECURE = ssl.create_default_context()
 _INSECURE.check_hostname, _INSECURE.verify_mode = False, ssl.CERT_NONE
-class _NoRedirect(urllib.request.HTTPRedirectHandler):
-    """Local devices are read directly; a redirect could point anywhere (another host, the internet, file:)."""
+class _SameDeviceRedirect(urllib.request.HTTPRedirectHandler):
+    """Follow a redirect only if it stays on the same device (e.g. / -> /login.htm, or http -> https on the same
+    address): many routers and cameras only name themselves on their login page. A redirect to another host,
+    the internet or a non-web scheme is not followed."""
+    max_redirections = 3
+
     def redirect_request(self, req, fp, code, msg, headers, newurl):
-        return None
+        try:
+            new, old = urllib.parse.urlparse(newurl), urllib.parse.urlparse(req.full_url)
+        except ValueError:
+            return None
+        if new.scheme not in ("http", "https") or not new.hostname or new.hostname != old.hostname:
+            return None
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
 LOCAL = urllib.request.build_opener(urllib.request.ProxyHandler({}),
-                                    urllib.request.HTTPSHandler(context=_INSECURE), _NoRedirect)
+                                    urllib.request.HTTPSHandler(context=_INSECURE), _SameDeviceRedirect)
 UA = {"User-Agent": "homenet"}
 
 
@@ -4884,31 +4894,45 @@ def main():
         print("\nThe report has opened in your web browser. Print the 'fridge sheet' page and stick it somewhere handy.")
 
 
+OWN_FILES = re.compile(r"^(tracker\.json|\.tracker\.json\.tmp|latest-report\.html|fridge-sheet\.html|next-checkup\.ics|"
+                       r"network-report-.+\.html|network-data-.+\.json)$")
+
+
 def _make_private(root):
-    """Restrict a household folder (and index) to this user: dirs 0700, files 0600. No-op where unsupported."""
-    if os.name == "nt" or not root or not os.path.isdir(root):
+    """Make reports saved by older versions private to this user (new ones already are, via the umask).
+    Touches only Homenet's own files: household folders (those with a tracker.json) get 0700 and the files Homenet
+    writes in them 0600, plus the households index. Anything else in the folder, which may be a folder the person
+    already uses for other things, is left alone; links are never followed. No-op on Windows."""
+    if os.name == "nt" or not root or not os.path.isdir(root) or os.path.islink(root):
         return
-    if os.path.islink(root):
-        return
+
+    def chmod(path, mode):
+        try:
+            if not os.path.islink(path):
+                os.chmod(path, mode)
+        except OSError:
+            pass
     try:
-        os.chmod(root, 0o700)
-        for dirpath, dirnames, filenames in os.walk(root):
-            # Never follow links: chmod on a link would change whatever it points to, outside this folder.
-            dirnames[:] = [d for d in dirnames if not os.path.islink(os.path.join(dirpath, d))]
-            for d in dirnames:
-                try:
-                    os.chmod(os.path.join(dirpath, d), 0o700)
-                except OSError:
-                    pass
-            for f in filenames:
-                if os.path.islink(os.path.join(dirpath, f)):
-                    continue
-                try:
-                    os.chmod(os.path.join(dirpath, f), 0o600)
-                except OSError:
-                    pass
+        entries = os.listdir(root)
     except OSError:
-        pass
+        return
+    ours = True
+    for name in entries:
+        path = os.path.join(root, name)
+        if name == "index.html":
+            chmod(path, 0o600)
+        elif os.path.isdir(path) and not os.path.islink(path) and os.path.isfile(os.path.join(path, "tracker.json")):
+            chmod(path, 0o700)
+            try:
+                for f in os.listdir(path):
+                    if OWN_FILES.match(f):
+                        chmod(os.path.join(path, f), 0o600)
+            except OSError:
+                pass
+        else:
+            ours = False
+    if ours:  # the folder holds only Homenet's files: close the folder itself too
+        chmod(root, 0o700)
 
 
 def gui_cli():
