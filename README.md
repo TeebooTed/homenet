@@ -51,7 +51,7 @@ Windows: use the `.exe` (see **Giving it to a friend** below), or run the file d
 ### macOS on Apple Silicon (M1 Mac mini)
 
 1. Python 3 comes with Apple's Command Line Tools. Check with `python3 --version`; if macOS offers to install the tools, accept, or run `xcode-select --install`.
-2. Get the code: `git clone https://github.com/TeebooTed/homenet.git && cd homenet` (private repo, so git must be signed in to an account with access), or copy this folder over.
+2. Get the code: `git clone https://github.com/TeebooTed/homenet.git && cd homenet`, or copy this folder over.
 3. `sh install.sh --yes`, then open a new Terminal window and run `homenet --version` (it should print `homenet 3.3.1`), then `homenet-gui` to open the browser window. If `homenet` isn't found, run `~/.local/bin/homenet --version`.
 4. The first scan may ask to let Terminal (or your terminal app) find devices on the **Local Network**: click **Allow**. Nearby Wi-Fi names need Location Services permission for the terminal app; without it macOS hides them and the lookalike-network check sees less.
 5. No administrator rights or `sudo` are needed.
