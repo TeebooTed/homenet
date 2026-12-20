@@ -1,0 +1,24 @@
+@import "tailwindcss";
+@source "./page.html";
+
+/* the same colours as the written report, so the window and the report look like one thing */
+@theme {
+  --color-brand-50: #eef4fc;
+  --color-brand-100: #d9e6f8;
+  --color-brand-600: #2a64b8;
+  --color-brand-700: #22528f;
+  --color-critical: #c0262d;
+  --color-high: #c2410c;
+  --color-medium: #a16207;
+  --color-low: #3a7bd5;
+  --color-grade-a: #1f8a4c;
+  --color-grade-b: #4c9a2a;
+  --color-grade-c: #c9a400;
+  --color-grade-d: #e07b00;
+  --color-grade-f: #c0262d;
+}
+
+@layer base {
+  button:not(:disabled), [role="button"] { cursor: pointer; }
+  summary { cursor: pointer; }
+}

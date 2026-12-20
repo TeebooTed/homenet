@@ -5,12 +5,13 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "homenet"
 dynamic = ["version"]
-description = "Homenet: friendly, permission-based home network check-up with a focus on smart devices (a project of nDessk)"
+description = "Homenet: friendly, permission-based home network check-up with a focus on smart devices, with a point-and-click browser window (a project of nDessk)"
 readme = "README.md"
 requires-python = ">=3.8"
 dependencies = []          # standard library only
 classifiers = [
     "Environment :: Console",
+    "Environment :: Web Environment",
     "Operating System :: MacOS",
     "Operating System :: POSIX :: Linux",
     "Operating System :: Microsoft :: Windows",
@@ -19,9 +20,10 @@ classifiers = [
 
 [project.scripts]
 homenet = "homenet:cli"
+homenet-gui = "homenet:gui_cli"
 
 [tool.setuptools]
-py-modules = ["homenet"]
+py-modules = ["homenet", "homenet_gui"]
 
 [tool.setuptools.dynamic]
 version = {attr = "homenet.VERSION"}

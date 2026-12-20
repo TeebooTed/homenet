@@ -1,0 +1,763 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Homenet</title>
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAxMDAgMTAwIj48cmVjdCB3aWR0aD0iMTAwIiBoZWlnaHQ9IjEwMCIgcng9IjIyIiBmaWxsPSIjMmY2ZmVkIi8+PHBhdGggZmlsbD0iI2ZmZiIgZD0iTTg0IDE2VjY0TDM2IDE2WiBNMTYgODRWMzZMNjQgODRaIi8+PGxpbmUgeDE9IjM1LjIiIHkxPSI2NC44IiB4Mj0iNjQuOCIgeTI9IjM1LjIiIHN0cm9rZT0iI2ZmZiIgc3Ryb2tlLXdpZHRoPSIyMCIvPjwvc3ZnPg==">
+<style>/*TAILWIND*/</style>
+</head>
+<body class="min-h-screen bg-slate-50 text-slate-900 antialiased">
+<header class="sticky top-0 z-20 border-b border-slate-200 bg-white/90 backdrop-blur">
+  <div class="mx-auto flex max-w-5xl items-center justify-between gap-4 px-4 py-3 sm:px-6">
+    <button type="button" data-act="home" class="flex items-center gap-3 rounded-lg text-left focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-brand-600">
+      <img src="data:image/png;base64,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" alt="nDessk logo" width="36" height="36" class="size-9 flex-none">
+      <span>
+        <span class="block text-base font-semibold leading-tight">Homenet</span>
+        <span class="block text-xs text-slate-500"><span id="ver"></span>Home network check-up · a project of nDessk</span>
+      </span>
+    </button>
+    <nav class="flex items-center gap-2">
+      <button type="button" data-act="home" class="hidden rounded-lg px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-100 sm:block">Households</button>
+      <button type="button" data-act="quit" class="rounded-lg px-3 py-2 text-sm font-medium text-slate-700 ring-1 ring-slate-300 hover:bg-slate-100">Close</button>
+    </nav>
+  </div>
+</header>
+
+<main id="app" class="mx-auto max-w-5xl px-4 py-8 sm:px-6" aria-live="polite"></main>
+
+<div id="toast" class="pointer-events-none fixed inset-x-0 bottom-6 z-30 flex justify-center px-4"></div>
+
+<datalist id="brandlist"></datalist>
+<datalist id="roomlist"></datalist>
+
+<script>
+"use strict";
+const T = new URLSearchParams(location.search).get("t") || "";
+const app = document.getElementById("app");
+const S = { view: "loading", st: null, review: null, w: null, hh: null, job: null, edit: null, banner: null, busy: false };
+const COMMON_ROOMS = ["Living room", "Kitchen", "Dining room", "Office", "Main bedroom", "Bedroom", "Kids' room", "Guest room",
+  "Family room", "Hallway", "Garage", "Basement", "Attic", "Laundry", "Porch", "Patio", "Garden"];
+
+// ------------------------------------------------------------------ helpers
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const fileUrl = (slug, name) => `/files/${encodeURIComponent(slug)}/${name}?t=${encodeURIComponent(T)}`;
+const plural = (n, one, many) => `${n} ${n === 1 ? one : (many || one + "s")}`;
+const fmtDate = (iso) => { if (!iso) return ""; const d = new Date(iso + "T12:00:00"); return d.toLocaleDateString(undefined, { year: "numeric", month: "long", day: "numeric" }); };
+
+async function api(path, body) {
+  const opt = { method: body === undefined ? "GET" : "POST", headers: { "X-Token": T } };
+  if (body !== undefined) { opt.headers["Content-Type"] = "application/json"; opt.body = JSON.stringify(body); }
+  let r;
+  try { r = await fetch(path, opt); } catch (e) { throw new Error("The check-up program isn't answering. Is its window still open?"); }
+  const j = await r.json().catch(() => ({ error: "Unexpected reply (" + r.status + ")" }));
+  if (!r.ok) throw new Error(j.error || "Error " + r.status);
+  return j;
+}
+
+function toast(msg, kind) {
+  const box = document.getElementById("toast");
+  const tone = kind === "error" ? "bg-critical text-white" : "bg-slate-900 text-white";
+  box.innerHTML = `<div role="status" class="pointer-events-auto max-w-lg rounded-xl px-4 py-3 text-sm font-medium shadow-lg ${tone}">${esc(msg)}</div>`;
+  clearTimeout(toast.t);
+  toast.t = setTimeout(() => (box.innerHTML = ""), kind === "error" ? 7000 : 3500);
+}
+
+function go(view) { S.view = view; S.edit = null; document.getElementById("toast").innerHTML = ""; render(); window.scrollTo(0, 0); }
+function render() { app.innerHTML = (VIEWS[S.view] || VIEWS.loading)(); afterRender(); }
+function afterRender() {
+  const log = document.getElementById("joblog");
+  if (log) log.scrollTop = log.scrollHeight;
+  const f = app.querySelector("[data-autofocus]");
+  if (f) f.focus();
+}
+
+const BTN = "inline-flex items-center justify-center gap-2 rounded-lg px-4 py-2.5 text-sm font-semibold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-600 disabled:opacity-50 disabled:cursor-not-allowed";
+const PRIMARY = BTN + " bg-brand-600 text-white shadow-sm hover:bg-brand-700";
+const SECOND = BTN + " bg-white text-slate-800 ring-1 ring-slate-300 hover:bg-slate-50";
+const QUIET = "rounded-md px-2.5 py-1.5 text-sm font-medium text-slate-700 ring-1 ring-slate-300 hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-brand-600";
+const CARD = "rounded-2xl bg-white p-5 shadow-sm ring-1 ring-slate-200 sm:p-6";
+const INPUT = "block w-full rounded-lg border-0 bg-white px-3 py-2 text-sm text-slate-900 ring-1 ring-slate-300 placeholder:text-slate-400 focus:ring-2 focus:ring-brand-600 focus:outline-none";
+const LABEL = "block text-sm font-medium text-slate-800";
+
+const GRADE_BG = { A: "bg-grade-a text-white", B: "bg-grade-b text-white", C: "bg-grade-c text-slate-900", D: "bg-grade-d text-slate-900", F: "bg-grade-f text-white" };
+const TIER = {
+  critical: { name: "Do this now", bar: "border-critical", pill: "bg-red-50 text-critical ring-red-200", dot: "bg-critical" },
+  high: { name: "Do this week", bar: "border-high", pill: "bg-orange-50 text-high ring-orange-200", dot: "bg-high" },
+  medium: { name: "Do this month", bar: "border-medium", pill: "bg-amber-50 text-medium ring-amber-200", dot: "bg-medium" },
+  low: { name: "Good hygiene", bar: "border-low", pill: "bg-blue-50 text-brand-700 ring-blue-200", dot: "bg-low" },
+};
+const STATUS = {
+  open: ["Open", "bg-slate-100 text-slate-700 ring-slate-200"],
+  reopened: ["Back again", "bg-red-50 text-critical ring-red-200"],
+  done: ["Done, next scan confirms", "bg-blue-50 text-brand-700 ring-blue-200"],
+  fixed: ["Fixed", "bg-emerald-50 text-emerald-800 ring-emerald-200"],
+  accepted: ["Left as is", "bg-slate-100 text-slate-600 ring-slate-200"],
+};
+const SIGNAL = {
+  strong: "bg-emerald-50 text-emerald-800 ring-emerald-200", good: "bg-lime-50 text-lime-800 ring-lime-200",
+  fair: "bg-amber-50 text-amber-800 ring-amber-200", weak: "bg-red-50 text-critical ring-red-200",
+};
+const pill = (text, cls) => `<span class="inline-flex items-center whitespace-nowrap rounded-full px-2 py-0.5 text-xs font-semibold ring-1 ring-inset ${cls}">${esc(text)}</span>`;
+const spinner = (cls) => `<svg class="animate-spin ${cls || "size-4"}" viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="12" cy="12" r="9" stroke="currentColor" stroke-opacity=".25" stroke-width="3"/><path d="M21 12a9 9 0 0 0-9-9" stroke="currentColor" stroke-width="3" stroke-linecap="round"/></svg>`;
+
+function grade(g, size) {
+  const big = size === "lg" ? "size-20 text-4xl" : "size-12 text-2xl";
+  return g ? `<span class="grid ${big} flex-none place-items-center rounded-full font-bold ${GRADE_BG[g] || "bg-slate-200"}" aria-label="Grade ${esc(g)}">${esc(g)}</span>`
+           : `<span class="grid ${big} flex-none place-items-center rounded-full bg-slate-100 font-bold text-slate-400" aria-label="Not graded yet">?</span>`;
+}
+
+function floorsOf(house) {
+  const n = Math.max(1, Math.min(3, (house && house.floors) || 1));
+  const out = [];
+  for (let i = n; i >= 1; i--) out.push(String(i));
+  if (house && house.basement) out.push("B");
+  return out;
+}
+function floorName(f, house) {
+  const n = (house && house.floors) || 1;
+  if (f === "B") return "Basement";
+  if (f === "1") return n === 1 ? "Ground floor" : "Ground floor (1)";
+  if (n === 2 && f === "2") return "Upstairs (2)";
+  return "Floor " + f + (n >= 3 && f === String(n) ? " (top)" : "");
+}
+const SPOT_ROW = ["front", "middle", "back"], SPOT_COL = ["left", "centre", "right"];
+function spotText(r, house) {
+  if (r.floor == null) return "";
+  const where = r.row === 1 && r.col === 1 ? "middle" : [r.row === 1 ? "" : SPOT_ROW[r.row], r.col === 1 ? "" : SPOT_COL[r.col]].filter(Boolean).join(" ");
+  return `${floorName(r.floor, house)}, ${where}`;
+}
+
+// ------------------------------------------------------------------ views
+const VIEWS = {};
+
+VIEWS.loading = () => `<div class="flex items-center gap-3 text-slate-500">${spinner("size-5")} Loading…</div>`;
+
+VIEWS.closed = () => `<div class="${CARD} mx-auto max-w-lg text-center">
+  <h1 class="text-xl font-semibold">The check-up program has closed</h1>
+  <p class="mt-2 text-slate-600">You can close this tab. Everything is saved in the household folders and will be here next time.</p></div>`;
+
+VIEWS.home = () => {
+  const hs = (S.st && S.st.households) || [];
+  const banner = S.banner ? `<div class="mb-6 rounded-xl bg-emerald-50 px-4 py-3 text-sm text-emerald-900 ring-1 ring-emerald-200">${esc(S.banner)}</div>` : "";
+  const cards = hs.map((h) => {
+    const due = h.due_days < 0 ? pill("Overdue", "bg-red-50 text-critical ring-red-200")
+      : h.due_days <= 30 ? pill("Due soon", "bg-amber-50 text-amber-800 ring-amber-200") : "";
+    const counts = [h.urgent ? `<span class="font-semibold text-critical">${h.urgent} to do now</span>` : "",
+      `${h.open} open`, h.fixed ? `${h.fixed} fixed` : ""].filter(Boolean).join(" · ");
+    return `<li class="${CARD} flex flex-col gap-4">
+      <div class="flex items-start gap-4">
+        ${grade(h.current.grade)}
+        <div class="min-w-0 flex-1">
+          <h3 class="truncate text-lg font-semibold">${esc(h.household)}</h3>
+          <p class="text-sm text-slate-500">${h.current.score != null ? `Score ${esc(h.current.score)}/100 · ` : ""}${plural(h.visits, "visit")}${h.last_visit ? `, last ${esc(fmtDate(h.last_visit))}` : ""}</p>
+          <p class="mt-1 text-sm text-slate-700">${counts}</p>
+        </div>
+      </div>
+      <p class="flex flex-wrap items-center gap-2 text-sm text-slate-600">Next check-up ${esc(fmtDate(h.next_due))} ${due}</p>
+      <div class="mt-auto flex flex-wrap gap-2">
+        <button type="button" class="${PRIMARY}" data-act="open-hh" data-slug="${esc(h.slug)}">To-do list</button>
+        ${h.has_report ? `<a class="${SECOND}" href="${fileUrl(h.slug, "latest-report.html")}" target="_blank" rel="noopener">Report</a>` : ""}
+        <button type="button" class="${SECOND}" data-act="again" data-slug="${esc(h.slug)}">Check again</button>
+      </div></li>`;
+  }).join("");
+  return `${banner}
+  <section class="${CARD} relative overflow-hidden sm:p-8">
+    <div class="max-w-xl">
+      <h1 class="text-2xl font-bold tracking-tight sm:text-3xl">Check a home's network</h1>
+      <p class="mt-3 text-slate-600">Finds every device on the Wi-Fi this computer is connected to, spots the risky ones, and turns it into a to-do list in plain words. It doesn't change any settings or try any passwords.</p>
+      <div class="mt-6 flex flex-wrap gap-3">
+        <button type="button" class="${PRIMARY} px-5 py-3 text-base" data-act="setup">Start a check-up</button>
+      </div>
+      <p class="mt-4 text-xs text-slate-500">Saved in ${esc(S.st ? S.st.home : "")}</p>
+    </div>
+    <svg class="pointer-events-none absolute -right-6 -bottom-8 hidden h-56 text-brand-100 md:block" viewBox="0 0 200 160" fill="none" aria-hidden="true">
+      <path d="M20 80 100 16l80 64v72H20z" fill="currentColor"/><path d="M70 104a42 42 0 0 1 60 0M82 118a24 24 0 0 1 36 0" stroke="#2a64b8" stroke-width="7" stroke-linecap="round"/><circle cx="100" cy="132" r="6" fill="#2a64b8"/>
+    </svg>
+  </section>
+  <section class="mt-10">
+    <h2 class="text-lg font-semibold">Households</h2>
+    ${hs.length ? `<ul class="mt-4 grid gap-4 md:grid-cols-2">${cards}</ul>`
+      : `<p class="mt-3 rounded-xl border border-dashed border-slate-300 p-6 text-sm text-slate-500">No check-ups yet. Each home you check gets its own folder with its reports and to-do list, so you can come back and pick up where you left off.</p>`}
+  </section>`;
+};
+
+VIEWS.setup = () => {
+  const f = S.form;
+  const hs = (S.st && S.st.households) || [];
+  const seg = (n) => `<button type="button" data-act="floors" data-n="${n}" aria-pressed="${f.floors === n}"
+      class="flex-1 px-4 py-2 text-sm font-semibold first:rounded-l-lg last:rounded-r-lg ring-1 ring-inset ${f.floors === n ? "bg-brand-600 text-white ring-brand-600" : "bg-white text-slate-700 ring-slate-300 hover:bg-slate-50"}">${n}</button>`;
+  const toggle = (k, title, body) => `<label class="flex gap-3 rounded-xl p-3 ring-1 ring-slate-200 ${f.offline ? "opacity-50" : "hover:bg-slate-50"}">
+      <input type="checkbox" class="mt-0.5 size-4 flex-none accent-brand-600" data-f="${k}" ${f[k] && !f.offline ? "checked" : ""} ${f.offline ? "disabled" : ""}>
+      <span><span class="block text-sm font-medium">${title}</span><span class="block text-sm text-slate-500">${body}</span></span></label>`;
+  return `<button type="button" data-act="home" class="text-sm font-medium text-brand-700 hover:underline">← Households</button>
+  <div class="mt-3 grid gap-6 lg:grid-cols-3">
+    <form class="${CARD} lg:col-span-2" data-act-submit="start" novalidate>
+      <h1 class="text-xl font-semibold">New check-up</h1>
+      <p class="mt-1 text-sm text-slate-600">Connect this computer to the home's main Wi-Fi first. The scan takes a few minutes.</p>
+      <div class="mt-6 grid gap-5 sm:grid-cols-2">
+        <div><label for="hh" class="${LABEL}">Whose home is this?</label>
+          <input id="hh" class="${INPUT} mt-1.5" data-f="household" value="${esc(f.household)}" placeholder="e.g. The Smiths" list="hhlist" autocomplete="off" ${f.household ? "" : "data-autofocus"}>
+          <datalist id="hhlist">${hs.map((h) => `<option value="${esc(h.household)}">`).join("")}</datalist></div>
+        <div><label for="aud" class="${LABEL}">Your name (shown on the report)</label>
+          <input id="aud" class="${INPUT} mt-1.5" data-f="auditor" value="${esc(f.auditor)}" placeholder="Optional"></div>
+      </div>
+      <fieldset class="mt-6"><legend class="${LABEL}">Floors above ground, for the home map</legend>
+        <div class="mt-1.5 flex max-w-xs">${seg(1)}${seg(2)}${seg(3)}</div>
+        <label class="mt-3 inline-flex items-center gap-2 text-sm"><input type="checkbox" class="size-4 accent-brand-600" data-f="basement" ${f.basement ? "checked" : ""}> There's also a basement</label>
+      </fieldset>
+      <fieldset class="mt-6 space-y-3"><legend class="${LABEL} mb-1.5">Checks that use the internet</legend>
+        ${toggle("exposure", "What the internet can see", "Sends only the home's public IP address to ipify.org and Shodan InternetDB.")}
+        ${toggle("dns", "DNS honesty check", "Looks up a few popular site names (like google.com) through Cloudflare and Google encrypted DNS to compare answers.")}
+      </fieldset>
+      <details class="mt-5 rounded-xl ring-1 ring-slate-200 open:pb-4" ${f.advOpen ? "open" : ""}>
+        <summary class="px-3 py-2.5 text-sm font-medium text-slate-700">More options</summary>
+        <div class="grid gap-4 px-3 pt-2 sm:grid-cols-2">
+          <label class="flex items-start gap-2 text-sm sm:col-span-2"><input type="checkbox" class="mt-0.5 size-4 accent-brand-600" data-f="offline" ${f.offline ? "checked" : ""}>
+            <span><b class="font-medium">Offline:</b> no internet lookups at all; uses the saved device-maker and exploited-flaws lists.</span></label>
+          <div><label for="net" class="${LABEL}">Network range</label><input id="net" class="${INPUT} mt-1.5 font-mono" data-f="network" value="${esc(f.network)}" placeholder="Automatic"></div>
+          <div><label for="rm" class="${LABEL}">Routine re-check every (months)</label><input id="rm" type="number" min="1" max="24" class="${INPUT} mt-1.5" data-f="recheck_months" value="${esc(f.recheck_months)}" placeholder="6"></div>
+        </div>
+      </details>
+      <label class="mt-6 flex items-start gap-3 rounded-xl bg-brand-50 p-4 text-sm ring-1 ring-brand-100">
+        <input type="checkbox" class="mt-0.5 size-4 flex-none accent-brand-600" data-f="permission" ${f.permission ? "checked" : ""}>
+        <span>This is my own network, or its owner has said I can check it.</span></label>
+      <div class="mt-6 flex flex-wrap items-center gap-3">
+        <button type="submit" class="${PRIMARY} px-5 py-3 text-base">Start the scan</button>
+        <span class="text-sm text-slate-500">Nothing is changed on any device.</span>
+      </div>
+    </form>
+    <aside class="space-y-4 text-sm text-slate-600">
+      <div class="${CARD}"><h2 class="font-semibold text-slate-900">What happens</h2>
+        <ol class="mt-3 list-decimal space-y-2 pl-5">
+          <li>The scan finds the devices on this Wi-Fi and what they are.</li>
+          <li>You name any it couldn't identify, and can test the guest Wi-Fi and walk the rooms.</li>
+          <li>A few questions about things a scan can't see.</li>
+          <li>You get a report, a one-page fridge sheet and a to-do list that's kept for next time.</li>
+        </ol></div>
+      <div class="${CARD}"><h2 class="font-semibold text-slate-900">Private by design</h2>
+        <p class="mt-2">Results stay on this computer. Only the checks ticked on the left use the internet.</p></div>
+    </aside>
+  </div>`;
+};
+
+VIEWS.job = () => {
+  const j = S.job || { state: "running", log: [] };
+  const title = { scan: "Scanning the network", guest: "Testing the guest network", finish: "Writing the report" }[S.jobKind] || "Working";
+  const lines = (j.log || []);
+  const last = lines.length ? lines[lines.length - 1] : "Starting…";
+  if (j.state === "error") {
+    return `<div class="${CARD} mx-auto max-w-2xl">
+      <h1 class="text-xl font-semibold text-critical">That didn't work</h1>
+      <p class="mt-2 text-slate-700">${esc(j.error)}</p>
+      ${lines.length ? `<pre class="mt-4 max-h-60 overflow-auto rounded-lg bg-slate-900 p-3 text-xs text-slate-100">${esc(lines.join("\n"))}</pre>` : ""}
+      <div class="mt-6 flex gap-3"><button type="button" class="${PRIMARY}" data-act="${S.jobKind === "scan" ? "setup-again" : "wizard"}">Back</button></div></div>`;
+  }
+  return `<div class="${CARD} mx-auto max-w-2xl">
+    <div class="flex items-center gap-4">
+      <span class="grid size-12 flex-none place-items-center rounded-full bg-brand-50 text-brand-600">${spinner("size-6")}</span>
+      <div class="min-w-0"><h1 class="text-xl font-semibold">${title}…</h1>
+        <p class="truncate text-sm text-slate-600">${esc(last)}</p></div>
+    </div>
+    ${S.jobKind === "scan" ? `<p class="mt-4 text-sm text-slate-600">This usually takes 2 to 5 minutes. Keep this computer on the home's Wi-Fi and don't let it go to sleep.</p>` : ""}
+    <p class="mt-4 text-xs text-slate-500" id="elapsed"></p>
+    <details class="mt-2"><summary class="text-sm font-medium text-slate-600">Details</summary>
+      <pre id="joblog" class="mt-2 max-h-72 overflow-auto whitespace-pre-wrap rounded-lg bg-slate-900 p-3 font-mono text-xs leading-relaxed text-slate-100">${esc(lines.join("\n"))}</pre></details>
+  </div>`;
+};
+
+// ---------------------------------------------------------------- wizard
+function wizSteps() {
+  const r = S.review, out = [];
+  if (r.unknown.length) out.push(["unknown", "Unknown devices"]);
+  if (!r.router_detected) out.push(["router", "Router brand"]);
+  out.push(["guest", "Guest Wi-Fi test"], ["walk", "Wi-Fi in each room"], ["place", "Where devices are"], ["questions", "Questions"], ["finish", "Finish"]);
+  return out;
+}
+
+VIEWS.wizard = () => {
+  const r = S.review, w = S.w, steps = wizSteps();
+  const i = Math.max(0, steps.findIndex((s) => s[0] === w.step));
+  const key = steps[i][0];
+  const nav = steps.map((s, n) => `<li><button type="button" data-act="step" data-step="${s[0]}" aria-current="${n === i ? "step" : "false"}"
+      class="flex w-full items-center gap-3 rounded-lg px-3 py-2 text-left text-sm ${n === i ? "bg-brand-50 font-semibold text-brand-700" : "text-slate-600 hover:bg-slate-100"}">
+      <span class="grid size-6 flex-none place-items-center rounded-full text-xs font-bold ${n < i ? "bg-brand-600 text-white" : n === i ? "bg-white text-brand-700 ring-2 ring-brand-600" : "bg-slate-200 text-slate-600"}">${n < i ? "✓" : n + 1}</span>${s[1]}</button></li>`).join("");
+  const body = STEP[key]();
+  const last = key === "finish";
+  return `<div class="flex flex-wrap items-baseline justify-between gap-2">
+      <h1 class="text-xl font-semibold">${esc(r.household)}<span class="font-normal text-slate-500"> · visit ${r.visit}</span></h1>
+      <p class="text-sm text-slate-600">${plural(r.devices_found, "device")} found${r.ssid ? ` on <b class="font-medium">${esc(r.ssid)}</b>` : ""}</p></div>
+    <div class="mt-5 grid gap-6 md:grid-cols-[14rem_1fr]">
+      <nav aria-label="Steps"><ol class="space-y-1 md:sticky md:top-20">${nav}</ol>
+        <button type="button" data-act="cancel-scan" class="mt-4 px-3 text-xs text-slate-500 hover:text-critical hover:underline">Cancel this check-up</button></nav>
+      <section class="min-w-0">${body}
+        <div class="mt-6 flex flex-wrap items-center justify-between gap-3">
+          <button type="button" class="${SECOND}" data-act="prev" ${i === 0 ? "disabled" : ""}>Back</button>
+          ${last ? "" : `<button type="button" class="${PRIMARY}" data-act="next">Next</button>`}
+        </div></section></div>`;
+};
+
+const STEP = {};
+STEP.unknown = () => {
+  const rows = S.review.unknown.map((d) => `<li class="grid gap-2 py-4 sm:grid-cols-[1fr_16rem] sm:items-center">
+      <div class="min-w-0"><p class="font-medium"><span aria-hidden="true">${esc(d.icon)}</span> ${esc(d.category)} <span class="font-mono text-sm font-normal text-slate-500">${esc(d.ip)}</span></p>
+        <p class="truncate text-sm text-slate-500">${esc(d.hint)}</p></div>
+      <input class="${INPUT}" data-g="labels" data-k="${esc(d.ip)}" value="${esc(S.w.labels[d.ip] || "")}" placeholder="What is it? (optional)" aria-label="What is ${esc(d.ip)}?"></li>`).join("");
+  return `<div class="${CARD}"><h2 class="text-lg font-semibold">Devices it couldn't identify</h2>
+    <p class="mt-1 text-sm text-slate-600">If the household recognises one, type what it is, e.g. "Wyze cam in garage" or "Kasa plug, lamp". Their answer is remembered for next time. Leave the rest blank.</p>
+    <ul class="mt-2 divide-y divide-slate-100">${rows}</ul></div>`;
+};
+
+STEP.router = () => `<div class="${CARD}"><h2 class="text-lg font-semibold">What brand is the router?</h2>
+  <p class="mt-1 text-sm text-slate-600">The scan couldn't tell. With the brand, the report gives step-by-step menu paths for each fix. It's usually printed on the router's label.</p>
+  <label for="brand" class="${LABEL} mt-5">Router brand</label>
+  <input id="brand" class="${INPUT} mt-1.5 max-w-sm" list="brandlist" data-w="brand" value="${esc(S.w.brand)}" placeholder="e.g. Netgear, TP-Link, eero, Xfinity" data-autofocus>
+  <p class="mt-2 text-xs text-slate-500">Skip it if nobody knows; the report then gives general directions.</p></div>`;
+
+STEP.guest = () => {
+  const g = S.w.guest;
+  let result = "";
+  if (g) {
+    if (g.warning) result = `<div class="mt-5 rounded-xl bg-amber-50 p-4 text-sm text-amber-900 ring-1 ring-amber-200"><b>Not a real test:</b> ${esc(g.warning)}</div>`;
+    else if (g.isolated) result = `<div class="mt-5 rounded-xl bg-emerald-50 p-4 text-sm text-emerald-900 ring-1 ring-emerald-200"><b>Isolated.</b> From the guest network, none of the main network's devices could be reached.</div>`;
+    else result = `<div class="mt-5 rounded-xl bg-red-50 p-4 text-sm text-red-900 ring-1 ring-red-200"><b>Not isolated.</b> ${plural((g.reachable || []).length, "main-network device")} could be reached from the guest network:
+      <ul class="mt-2 list-disc pl-5">${(g.reachable || []).slice(0, 8).map((d) => `<li>${esc(d.name)} <span class="font-mono">${esc(d.ip)}</span></li>`).join("")}</ul></div>`;
+  }
+  return `<div class="${CARD}"><h2 class="text-lg font-semibold">Guest or smart-device Wi-Fi <span class="text-sm font-normal text-slate-500">(optional)</span></h2>
+    <p class="mt-1 text-sm text-slate-600">If the home has a separate guest or IoT Wi-Fi, this checks that devices on it can't reach the main network's computers and phones. Skip it if there isn't one.</p>
+    <ol class="mt-4 list-decimal space-y-1.5 pl-5 text-sm">
+      <li>Connect this computer to the <b>guest</b> Wi-Fi (this page keeps working).</li>
+      <li>Wait until it's connected, then press <b>Run the test</b>.</li>
+      <li>Afterwards, reconnect to the main Wi-Fi.</li></ol>
+    <button type="button" class="${PRIMARY} mt-5" data-act="guest">${g ? "Run it again" : "Run the test"}</button>${result}</div>`;
+};
+
+// walk-around and device placement are shared by the wizard and the household "Rooms & map" page
+function walkPanel(w) {
+  const floors = floorsOf(w.house);
+  const sel = w.sel;
+  const byCell = {};
+  [...Object.values(w.layout || {}).map((p) => ({ room: p.name, floor: p.floor, row: p.row, col: p.col, old: true })), ...w.rooms]
+    .forEach((r) => { if (r.floor != null) byCell[`${r.floor}-${r.row}-${r.col}`] = r.room; });
+  const grid = (f) => {
+    let cells = "";
+    for (const row of [2, 1, 0]) for (const col of [0, 1, 2]) {
+      const on = sel && sel.floor === f && sel.row === row && sel.col === col;
+      const name = byCell[`${f}-${row}-${col}`];
+      cells += `<button type="button" data-act="cell" data-f="${f}" data-r="${row}" data-c="${col}" aria-pressed="${!!on}"
+        aria-label="${esc(floorName(f, w.house))}, ${SPOT_ROW[row]} ${SPOT_COL[col]}${name ? ", " + esc(name) : ""}"
+        class="flex h-12 items-center justify-center overflow-hidden rounded-md px-1 text-center text-[11px] leading-tight ${on ? "bg-brand-600 font-semibold text-white" : name ? "bg-brand-50 text-brand-700 ring-1 ring-brand-100 hover:bg-brand-100" : "bg-slate-100 text-slate-400 hover:bg-slate-200"}">${esc(name || "")}</button>`;
+    }
+    return `<div><p class="mb-1.5 text-xs font-semibold text-slate-600">${esc(floorName(f, w.house))}</p>
+      <div class="grid grid-cols-3 gap-1 rounded-lg p-1 ring-1 ring-slate-200">${cells}</div></div>`;
+  };
+  const list = w.rooms.map((r, n) => `<li class="flex flex-wrap items-center gap-x-3 gap-y-1 py-3">
+      <span class="min-w-0 flex-1"><span class="font-medium">${esc(r.room)}</span>
+        <span class="block text-xs text-slate-500">${esc(spotText(r, w.house) || "No spot on the map")}</span></span>
+      ${pill(r.word ? r.word[0].toUpperCase() + r.word.slice(1) : "No reading", SIGNAL[r.word] || "bg-slate-100 text-slate-600 ring-slate-200")}
+      <span class="w-36 text-right text-sm tabular-nums text-slate-600">${r.dbm != null ? esc(r.dbm) + " dBm" : "signal unreadable"}${r.ping_ms != null ? `<span class="block text-xs">${esc(r.ping_ms)} ms to router${r.loss_pct ? `, ${esc(r.loss_pct)}% lost` : ""}</span>` : ""}</span>
+      <button type="button" class="rounded p-1 text-slate-400 hover:bg-slate-100 hover:text-critical" data-act="rm-room" data-n="${n}" aria-label="Remove ${esc(r.room)}">✕</button></li>`).join("");
+  const segN = (n) => `<button type="button" data-act="wfloors" data-n="${n}" aria-pressed="${w.house.floors === n}" class="px-3 py-1 text-xs font-semibold first:rounded-l-md last:rounded-r-md ring-1 ring-inset ${w.house.floors === n ? "bg-brand-600 text-white ring-brand-600" : "bg-white text-slate-700 ring-slate-300"}">${n}</button>`;
+  return `<div class="${CARD}"><h2 class="text-lg font-semibold">Wi-Fi in each room <span class="text-sm font-normal text-slate-500">(optional)</span></h2>
+    <p class="mt-1 text-sm text-slate-600">Carry this computer to a room, wait a few seconds, type the room's name, tap where it is on the plan, then press <b>Measure here</b>. It records the Wi-Fi strength and how quickly the router answers. Weak rooms show up on the report's home map.</p>
+    <div class="mt-5 flex flex-wrap items-center gap-x-4 gap-y-2 text-sm">
+      <span class="font-medium">Floors above ground</span><span class="flex">${segN(1)}${segN(2)}${segN(3)}</span>
+      <label class="inline-flex items-center gap-2"><input type="checkbox" class="size-4 accent-brand-600" data-act-change="wbase" ${w.house.basement ? "checked" : ""}> Basement</label></div>
+    <div class="mt-5 grid gap-6 lg:grid-cols-[1fr_15rem]">
+      <div class="space-y-4">
+        <div><label for="roomname" class="${LABEL}">Room</label>
+          <input id="roomname" class="${INPUT} mt-1.5" list="roomlist" data-w="roomName" data-act-input="roomname" value="${esc(w.roomName || "")}" placeholder="e.g. Kitchen" autocomplete="off"></div>
+        <p class="text-sm text-slate-600">${sel ? `Spot: <b class="font-medium">${esc(spotText(sel, w.house))}</b>` : "Tap a square on the plan to show where the room is (optional)."}</p>
+        <button type="button" class="${PRIMARY}" data-act="measure" ${w.measuring ? "disabled" : ""}>${w.measuring ? spinner() + " Measuring…" : "Measure here"}</button>
+      </div>
+      <div><p class="flex justify-between text-[11px] font-medium uppercase tracking-wide text-slate-500"><span>Back</span></p>
+        <div class="mt-1 space-y-3">${floors.map(grid).join("")}</div>
+        <p class="mt-1 flex justify-between text-[11px] font-medium uppercase tracking-wide text-slate-500"><span>Left</span><span>Front (street)</span><span>Right</span></p></div>
+    </div>
+    ${w.rooms.length ? `<h3 class="mt-6 text-sm font-semibold text-slate-800">Measured this time</h3><ul class="divide-y divide-slate-100">${list}</ul>` : ""}
+  </div>`;
+}
+
+function placePanel(w, devices) {
+  const rows = devices.map((d) => `<li class="grid gap-2 py-3 sm:grid-cols-[1fr_14rem] sm:items-center">
+      <div class="min-w-0"><p class="truncate font-medium"><span aria-hidden="true">${esc(d.icon)}</span> ${esc(d.label)}</p>
+        <p class="truncate text-xs text-slate-500">${esc([d.make_model !== d.label ? d.make_model : "", d.ip].filter(Boolean).join(" · "))}</p></div>
+      <input class="${INPUT}" list="roomlist" data-g="placed" data-k="${esc(d.key)}" value="${esc(w.placed[d.key] ?? "")}" placeholder="Room (optional)" aria-label="Room for ${esc(d.label)}"></li>`).join("");
+  return `<div class="${CARD}"><h2 class="text-lg font-semibold">Where are the devices? <span class="text-sm font-normal text-slate-500">(optional)</span></h2>
+    <p class="mt-1 text-sm text-slate-600">Type the room each device is in to put it on the report's home map. Suggestions come from earlier visits and device names. The router and riskiest devices are first.</p>
+    <ul class="mt-2 divide-y divide-slate-100">${rows}</ul></div>`;
+}
+
+STEP.walk = () => walkPanel(S.w);
+STEP.place = () => placePanel(S.w, S.review.devices);
+
+STEP.questions = () => {
+  const r = S.review;
+  const qs = r.questions.filter((q) => !(q.key === "wps_off" && r.wps_found));
+  const word = { true: "Yes", false: "No", null: "Not sure" };
+  const items = qs.map((q, n) => {
+    const v = S.w.answers[q.key];
+    const opt = (val, text) => {
+      const on = v === val;
+      return `<button type="button" data-act="ans" data-k="${q.key}" data-v="${String(val)}" aria-pressed="${on}"
+        class="flex-1 px-3 py-1.5 text-sm font-medium first:rounded-l-lg last:rounded-r-lg ring-1 ring-inset sm:flex-none sm:px-4 ${on ? "bg-brand-600 text-white ring-brand-600" : "bg-white text-slate-700 ring-slate-300 hover:bg-slate-50"}">${text}</button>`;
+    };
+    return `<li class="py-4"><p class="text-sm font-medium text-slate-900"><span class="text-slate-400">${n + 1}.</span> ${esc(q.text)}</p>
+      <div class="mt-2 flex flex-wrap items-center gap-3"><div class="flex w-full sm:w-auto" role="group" aria-label="Answer">${opt(true, "Yes")}${opt(false, "No")}${opt(null, "Not sure")}</div>
+      ${q.prev !== "unset" ? `<span class="text-xs text-slate-500">Last visit: ${word[String(q.prev)]}</span>` : ""}</div></li>`;
+  }).join("");
+  const wps = r.wps_found ? `<p class="mt-3 rounded-lg bg-slate-50 px-3 py-2 text-sm text-slate-600 ring-1 ring-slate-200">The scan could see WPS for itself (${r.wps_on ? "it's on" : "it's off"}), so that question is skipped.</p>` : "";
+  return `<div class="${CARD}"><h2 class="text-lg font-semibold">Questions for the household</h2>
+    <p class="mt-1 text-sm text-slate-600">Things a scan can't see. "Not sure" is a fine answer.${r.visit > 1 ? " Last visit's answers are filled in; change any that are different now." : ""}</p>${wps}
+    <ul class="mt-2 divide-y divide-slate-100">${items}</ul></div>`;
+};
+
+STEP.finish = () => {
+  const r = S.review, w = S.w;
+  const labels = Object.values(w.labels).filter((v) => v && v.trim()).length;
+  const placed = Object.values(w.placed).filter((v) => v && String(v).trim()).length;
+  const asked = r.questions.filter((q) => !(q.key === "wps_off" && r.wps_found));
+  const missing = asked.filter((q) => !(q.key in w.answers)).length;
+  const g = w.guest;
+  const row = (k, v) => `<div class="flex justify-between gap-4 py-2.5"><dt class="text-slate-600">${k}</dt><dd class="text-right font-medium">${v}</dd></div>`;
+  return `<div class="${CARD}"><h2 class="text-lg font-semibold">Ready to write the report</h2>
+    <dl class="mt-3 divide-y divide-slate-100 text-sm">
+      ${row("Devices found", esc(r.devices_found))}
+      ${r.unknown.length ? row("Unknown devices named", `${labels} of ${r.unknown.length}`) : ""}
+      ${row("Router", esc(r.router_detected || w.brand || "Not known"))}
+      ${row("Guest Wi-Fi test", g ? (g.warning ? "Not a real test" : g.isolated ? "Isolated" : "Not isolated") : "Skipped")}
+      ${row("Rooms measured", w.rooms.length ? esc(w.rooms.map((x) => x.room).join(", ")) : "None")}
+      ${row("Devices placed in rooms", placed)}
+      ${row("Questions answered", `${asked.length - missing} of ${asked.length}`)}
+    </dl>
+    ${missing ? `<p class="mt-4 rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-900 ring-1 ring-amber-200">${plural(missing, "question")} not answered will count as "not sure".</p>` : ""}
+    <button type="button" class="${PRIMARY} mt-6 px-5 py-3 text-base" data-act="finish">Create the report</button></div>`;
+};
+
+// ---------------------------------------------------------------- household
+VIEWS.household = () => {
+  const h = S.hh;
+  const cur = h.current || {};
+  const active = h.items.filter((i) => i.status === "open" || i.status === "reopened");
+  const done = h.items.filter((i) => i.status === "done");
+  const closed = h.items.filter((i) => i.status === "fixed" || i.status === "accepted");
+  const banner = S.banner ? `<div class="mb-6 rounded-xl bg-emerald-50 px-4 py-3 text-sm text-emerald-900 ring-1 ring-emerald-200">${esc(S.banner)}</div>` : "";
+  const tiers = h.tiers.map((t) => {
+    const its = active.filter((i) => i.severity === t.key);
+    if (!its.length) return "";
+    return `<section class="mt-8"><h3 class="flex items-center gap-2 text-base font-semibold"><span class="size-2.5 rounded-full ${TIER[t.key].dot}" aria-hidden="true"></span>${esc(t.name)}
+        <span class="text-sm font-normal text-slate-500">${plural(its.length, "item")} · ${esc(t.blurb)}</span></h3>
+      <ul class="mt-3 space-y-3">${its.map(itemCard).join("")}</ul></section>`;
+  }).join("");
+  const visits = h.visits.filter((v) => v.score != null);
+  const trend = visits.length > 1 ? `<p class="mt-2 text-sm text-slate-600">Scores by visit: ${visits.map((v) => `<span class="tabular-nums">${esc(v.score)}</span>`).join(" → ")}</p>` : "";
+  return `${banner}<button type="button" data-act="home" class="text-sm font-medium text-brand-700 hover:underline">← Households</button>
+  <section class="${CARD} mt-3">
+    <div class="flex flex-wrap items-center gap-5">
+      ${grade(cur.grade, "lg")}
+      <div class="min-w-0 flex-1">
+        <h1 class="text-2xl font-bold tracking-tight">${esc(h.household)}</h1>
+        <p class="text-sm text-slate-600">${cur.score != null ? `Score ${esc(cur.score)}/100 · ` : ""}${plural(active.length, "thing")} to do${done.length ? ` · ${done.length} done, waiting for the next scan to confirm` : ""}</p>
+        <p class="text-sm text-slate-600">Next check-up ${esc(fmtDate(h.next_due))} <span class="text-slate-500">(${esc(h.due_why)})</span></p>${trend}
+      </div>
+    </div>
+    <div class="mt-5 flex flex-wrap gap-2">
+      ${h.files.report ? `<a class="${PRIMARY}" href="${fileUrl(h.slug, "latest-report.html")}" target="_blank" rel="noopener">Open the full report</a>` : ""}
+      ${h.files.fridge ? `<a class="${SECOND}" href="${fileUrl(h.slug, "fridge-sheet.html")}" target="_blank" rel="noopener">Fridge sheet</a>` : ""}
+      ${h.files.ics ? `<a class="${SECOND}" href="${fileUrl(h.slug, "next-checkup.ics")}" download="next-checkup.ics">Calendar reminder</a>` : ""}
+      <button type="button" class="${SECOND}" data-act="rooms">Rooms &amp; map</button>
+      <button type="button" class="${SECOND}" data-act="again" data-slug="${esc(h.slug)}">Check again</button>
+    </div>
+  </section>
+  <h2 class="mt-10 text-lg font-semibold">To-do list</h2>
+  <p class="text-sm text-slate-600">Mark things as they're done; the next scan confirms them. The report and fridge sheet update straight away.</p>
+  ${active.length ? tiers : `<p class="mt-4 rounded-xl bg-emerald-50 p-4 text-sm text-emerald-900 ring-1 ring-emerald-200">Nothing left open. Nice work.</p>`}
+  ${done.length ? `<section class="mt-10"><h3 class="text-base font-semibold">Done, waiting for the next scan</h3><ul class="mt-3 space-y-3">${done.map(itemCard).join("")}</ul></section>` : ""}
+  ${closed.length ? `<details class="mt-10"><summary class="text-base font-semibold">Fixed and left as is (${closed.length})</summary><ul class="mt-3 space-y-3">${closed.map(itemCard).join("")}</ul></details>` : ""}
+  ${h.files.report ? `<details class="mt-10"><summary class="text-base font-semibold">Report preview</summary>
+    <iframe title="Report" src="${fileUrl(h.slug, "latest-report.html")}" class="mt-3 h-[80vh] w-full rounded-xl bg-white ring-1 ring-slate-200"></iframe></details>` : ""}`;
+};
+
+function itemCard(i) {
+  const t = TIER[i.severity] || TIER.low;
+  const st = STATUS[i.status] || STATUS.open;
+  const isOpen = i.status === "open" || i.status === "reopened";
+  const editing = S.edit && S.edit.key === i.key ? S.edit : null;
+  const hist = (i.history || []).filter((h) => h.note || h.event !== "found").slice(-3)
+    .map((h) => `<li>${esc(fmtDate(h.date))}: ${esc(h.event)}${h.note ? ` · “${esc(h.note)}”` : ""}</li>`).join("");
+  let form = "";
+  if (editing) {
+    const p = { d: ["What was done? (optional)", "Mark done"], a: ["Why is it being left as is?", "Leave as is"], n: ["Note", "Add note"] }[editing.action];
+    form = `<form class="mt-4 rounded-xl bg-slate-50 p-3 ring-1 ring-slate-200" data-act-submit="track" novalidate>
+      <label for="note" class="${LABEL}">${p[0]}</label>
+      <textarea id="note" rows="2" class="${INPUT} mt-1.5" data-autofocus ${editing.action === "a" ? "required" : ""}></textarea>
+      <div class="mt-3 flex gap-2"><button type="submit" class="${PRIMARY} py-2">${p[1]}</button><button type="button" class="${SECOND} py-2" data-act="edit-cancel">Cancel</button></div></form>`;
+  }
+  const actions = isOpen
+    ? `<button type="button" class="${QUIET}" data-act="edit" data-action="d" data-key="${esc(i.key)}">Mark done</button>
+       <button type="button" class="${QUIET}" data-act="edit" data-action="a" data-key="${esc(i.key)}">Leave as is</button>`
+    : `<button type="button" class="${QUIET}" data-act="reopen" data-key="${esc(i.key)}">Reopen</button>`;
+  return `<li class="rounded-xl border-l-4 bg-white p-4 shadow-sm ring-1 ring-slate-200 ${t.bar}">
+    <div class="flex flex-wrap items-start justify-between gap-2"><h4 class="font-semibold">${esc(i.title)}</h4>${pill(st[0], st[1])}</div>
+    ${i.detail ? `<p class="mt-1 line-clamp-3 text-sm text-slate-600">${esc(i.detail)}</p>` : ""}
+    ${i.fix && i.fix.length ? `<details class="mt-2"><summary class="text-sm font-medium text-brand-700">How to fix it</summary>
+      <ol class="mt-2 list-decimal space-y-1 pl-5 text-sm text-slate-700">${i.fix.map((f) => `<li>${esc(f)}</li>`).join("")}</ol></details>` : ""}
+    ${i.accepted_reason ? `<p class="mt-2 text-sm text-slate-600">Reason: ${esc(i.accepted_reason)}</p>` : ""}
+    ${hist ? `<ul class="mt-2 space-y-0.5 text-xs text-slate-500">${hist}</ul>` : ""}
+    ${editing ? form : `<div class="mt-3 flex flex-wrap gap-2">${actions}
+      <button type="button" class="${QUIET}" data-act="edit" data-action="n" data-key="${esc(i.key)}">Add note</button></div>`}
+  </li>`;
+}
+
+VIEWS.rooms = () => `<button type="button" data-act="open-hh" data-slug="${esc(S.hh.slug)}" class="text-sm font-medium text-brand-700 hover:underline">← ${esc(S.hh.household)}</button>
+  <h1 class="mt-3 text-xl font-semibold">Rooms &amp; map</h1>
+  <p class="mt-1 text-sm text-slate-600">Measure Wi-Fi in more rooms or change where devices are, without a new scan. The latest report is updated when you save.</p>
+  <div class="mt-5 space-y-6">${walkPanel(S.w)}${placePanel(S.w, S.hh.devices)}</div>
+  <div class="mt-6 flex gap-3"><button type="button" class="${PRIMARY}" data-act="save-rooms" ${S.busy ? "disabled" : ""}>${S.busy ? spinner() + " Saving…" : "Save and update the report"}</button>
+    <button type="button" class="${SECOND}" data-act="open-hh" data-slug="${esc(S.hh.slug)}">Cancel</button></div>`;
+
+// ------------------------------------------------------------------ actions
+function newForm(prefill) {
+  const d = (S.st && S.st.defaults) || {};
+  S.form = Object.assign({ household: "", auditor: d.auditor || "", floors: 1, basement: false, exposure: !d.offline, dns: !d.offline,
+    offline: !!d.offline, network: d.network || "", recheck_months: "", permission: false, advOpen: !!(d.network || d.offline) }, prefill || {});
+}
+
+function fillRoomList(w) {
+  const names = new Set([...w.rooms.map((r) => r.room), ...Object.values(w.layout || {}).map((p) => p.name),
+    ...Object.values(w.placed || {}).filter(Boolean), ...COMMON_ROOMS]);
+  document.getElementById("roomlist").innerHTML = [...names].map((n) => `<option value="${esc(n)}">`).join("");
+}
+
+function walkStore(house, layout, devices) {
+  const placed = {};
+  devices.forEach((d) => { if (d.guess) placed[d.key] = d.guess; });
+  const w = { house: house ? { floors: house.floors || 1, basement: !!house.basement } : { floors: 1, basement: false },
+    layout: layout || {}, rooms: [], placed, sel: null, roomName: "", measuring: false };
+  fillRoomList(w);
+  return w;
+}
+
+async function refreshState() { S.st = await api("/api/state"); document.getElementById("ver").textContent = "Version " + S.st.version; }
+
+async function openHousehold(slug, banner) {
+  S.hh = await api("/api/household/" + encodeURIComponent(slug));
+  S.banner = banner || null;
+  go("household");
+}
+
+async function startWizard() {
+  S.review = await api("/api/review");
+  const r = S.review;
+  const answers = {};
+  r.questions.forEach((q) => { if (q.prev !== "unset") answers[q.key] = q.prev; });
+  S.w = Object.assign(walkStore(r.house, r.room_layout, r.devices), { step: wizSteps()[0][0], labels: {}, brand: r.router_hint || "", answers, guest: r.guest_test || null });
+  document.getElementById("brandlist").innerHTML = r.brands.map((b) => `<option value="${esc(b)}">`).join("");
+  go("wizard");
+}
+
+function pollJob(kind, onDone) {
+  S.jobKind = kind; S.job = { state: "running", log: [] };
+  const t0 = Date.now();
+  go("job");
+  const tick = async () => {
+    let j;
+    try { j = await api("/api/job"); } catch (e) { toast(e.message, "error"); setTimeout(tick, 3000); return; }
+    S.job = j;
+    if (j.state === "running") {
+      const pre = document.getElementById("joblog");
+      if (pre && S.view === "job") {
+        const near = pre.scrollTop + pre.clientHeight >= pre.scrollHeight - 30;
+        pre.textContent = j.log.join("\n");
+        if (near) pre.scrollTop = pre.scrollHeight;
+        const line = app.querySelector("h1 + p");
+        if (line && j.log.length) line.textContent = j.log[j.log.length - 1];
+        const el = document.getElementById("elapsed");
+        if (el) { const s = Math.round((Date.now() - t0) / 1000); el.textContent = `Running for ${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`; }
+      }
+      setTimeout(tick, 1000);
+    } else if (j.state === "done") {
+      Promise.resolve().then(() => onDone(j.result)).catch((er) => toast(er.message, "error"));
+    } else {
+      render();
+    }
+  };
+  setTimeout(tick, 600);
+}
+
+function setPath(el) {
+  const v = el.type === "checkbox" ? el.checked : el.value;
+  if (el.dataset.f !== undefined) S.form[el.dataset.f] = v;
+  else if (el.dataset.w !== undefined) S.w[el.dataset.w] = v;
+  else if (el.dataset.g !== undefined) S.w[el.dataset.g][el.dataset.k] = v;
+}
+
+document.addEventListener("input", (e) => {
+  const el = e.target;
+  if (el.dataset.f !== undefined || el.dataset.w !== undefined || el.dataset.g !== undefined) setPath(el);
+  if (el.dataset.actInput === "roomname" && S.w) {  // a room measured before keeps its spot
+    const p = (S.w.layout || {})[el.value.trim().toLowerCase()];
+    if (p && floorsOf(S.w.house).includes(p.floor)) {
+      S.w.sel = { floor: p.floor, row: p.row, col: p.col };
+      const hint = el.closest(".space-y-4").querySelector("p");
+      if (hint) hint.innerHTML = `Spot: <b class="font-medium">${esc(spotText(S.w.sel, S.w.house))}</b> (from last time)`;
+    }
+  }
+});
+document.addEventListener("change", (e) => {
+  const el = e.target;
+  if (el.dataset.f === "offline") { S.form.exposure = S.form.dns = !el.checked; render(); }
+  if (el.dataset.actChange === "wbase") {
+    S.w.house.basement = el.checked;
+    if (!el.checked && S.w.sel && S.w.sel.floor === "B") S.w.sel = null;
+    render();
+  }
+});
+document.addEventListener("toggle", (e) => { if (e.target.tagName === "DETAILS" && S.form && S.view === "setup") S.form.advOpen = e.target.open; }, true);
+
+document.addEventListener("submit", async (e) => {
+  const form = e.target.closest("[data-act-submit]");
+  if (!form) return;
+  e.preventDefault();
+  const act = form.dataset.actSubmit;
+  if (act === "start") {
+    const f = S.form;
+    if (!f.household.trim()) { toast("Give the home a name, e.g. 'The Smiths'.", "error"); return; }
+    if (!f.permission) { toast("Tick the box to confirm this is your network or that its owner has agreed.", "error"); return; }
+    try {
+      await api("/api/scan", { household: f.household, auditor: f.auditor, house: { floors: f.floors, basement: f.basement },
+        exposure: f.exposure && !f.offline, dns: f.dns && !f.offline, offline: f.offline, network: f.network,
+        recheck_months: f.recheck_months ? Number(f.recheck_months) : null, permission: true });
+      pollJob("scan", () => startWizard().catch((er) => toast(er.message, "error")));
+    } catch (er) { toast(er.message, "error"); }
+  } else if (act === "track") {
+    const note = form.querySelector("textarea").value.trim();
+    if (S.edit.action === "a" && !note) { toast("Say why it's being left as is.", "error"); return; }
+    if (S.edit.action === "n" && !note) { S.edit = null; render(); return; }
+    await track(S.edit.key, S.edit.action, note);
+  }
+});
+
+async function track(key, action, note) {
+  try {
+    S.hh = await api(`/api/household/${encodeURIComponent(S.hh.slug)}/track`, { key, action, note });
+    S.edit = null; S.banner = null;
+    render();
+    toast({ d: "Marked done. The report is updated.", a: "Saved as left as is.", r: "Reopened.", n: "Note added." }[action]);
+  } catch (er) { toast(er.message, "error"); }
+}
+
+const ACT = {
+  async home() { if (S.view === "wizard" && !confirm("Leave this check-up? You can come back to it until the program is closed.")) return; S.banner = null; await refreshState(); go("home"); },
+  async quit() {
+    if (!confirm("Close the check-up program? Everything is saved.")) return;
+    try { await api("/api/quit", {}); } catch (e) { /* already closed */ }
+    go("closed");
+  },
+  setup() { newForm(); go("setup"); },
+  "setup-again"() { go("setup"); },
+  async again(el) {
+    const h = (S.st.households || []).find((x) => x.slug === el.dataset.slug) || (S.hh && { household: S.hh.household });
+    let house = null;
+    try { house = (S.hh && S.hh.slug === el.dataset.slug ? S.hh : await api("/api/household/" + encodeURIComponent(el.dataset.slug))).house; } catch (e) { /* new layout */ }
+    newForm({ household: h ? h.household : "", floors: (house && house.floors) || 1, basement: !!(house && house.basement) });
+    go("setup");
+  },
+  floors(el) { S.form.floors = Number(el.dataset.n); render(); },
+  async "open-hh"(el) { try { await openHousehold(el.dataset.slug); } catch (e) { toast(e.message, "error"); } },
+  step(el) { S.w.step = el.dataset.step; go("wizard"); },
+  next() { const s = wizSteps(); const i = s.findIndex((x) => x[0] === S.w.step); S.w.step = s[Math.min(s.length - 1, i + 1)][0]; go("wizard"); },
+  prev() { const s = wizSteps(); const i = s.findIndex((x) => x[0] === S.w.step); S.w.step = s[Math.max(0, i - 1)][0]; go("wizard"); },
+  wizard() { go(S.review ? "wizard" : "home"); },
+  async "cancel-scan"() {
+    if (!confirm("Cancel this check-up? Nothing from this scan will be saved.")) return;
+    await api("/api/cancel", {}); S.review = null; await refreshState(); go("home");
+  },
+  ans(el) { const v = el.dataset.v; S.w.answers[el.dataset.k] = v === "true" ? true : v === "false" ? false : null; render(); },
+  wfloors(el) {
+    S.w.house.floors = Number(el.dataset.n);
+    if (S.w.sel && S.w.sel.floor !== "B" && Number(S.w.sel.floor) > S.w.house.floors) S.w.sel = null;
+    render();
+  },
+  cell(el) {
+    const s = { floor: el.dataset.f, row: Number(el.dataset.r), col: Number(el.dataset.c) };
+    const same = S.w.sel && S.w.sel.floor === s.floor && S.w.sel.row === s.row && S.w.sel.col === s.col;
+    S.w.sel = same ? null : s;
+    render();
+  },
+  async measure() {
+    const w = S.w;
+    const name = (w.roomName || "").trim();
+    if (!name) { toast("Type the room's name first.", "error"); document.getElementById("roomname").focus(); return; }
+    w.measuring = true; render();
+    try {
+      const r = await api("/api/measure", Object.assign({ room: name }, w.sel || {}));
+      w.rooms = w.rooms.filter((x) => x.room.toLowerCase() !== r.room.toLowerCase()).concat([r]);
+      if (w.sel) w.layout[r.room.toLowerCase()] = { name: r.room, floor: w.sel.floor, row: w.sel.row, col: w.sel.col };
+      w.roomName = ""; w.sel = null;
+      fillRoomList(w);
+      toast(`${r.room}: ${r.dbm != null ? r.dbm + " dBm, " + r.word : "signal unreadable"}`);
+    } catch (e) { toast(e.message, "error"); }
+    w.measuring = false; render();
+    const inp = document.getElementById("roomname"); if (inp) inp.focus();
+  },
+  "rm-room"(el) { S.w.rooms.splice(Number(el.dataset.n), 1); render(); },
+  async guest() {
+    try { await api("/api/guest", {}); } catch (e) { toast(e.message, "error"); return; }
+    pollJob("guest", (res) => { S.w.guest = res; go("wizard"); });
+  },
+  async finish() {
+    const w = S.w;
+    try {
+      await api("/api/finish", { labels: w.labels, router_brand: w.brand, house: w.house, rooms: w.rooms, device_rooms: w.placed, answers: w.answers });
+    } catch (e) { toast(e.message, "error"); return; }
+    pollJob("finish", async (res) => {
+      S.review = null;
+      await refreshState();
+      const c = res.current || {};
+      await openHousehold(res.slug, `Check-up saved. Grade ${c.grade || "?"} (${c.score ?? "?"}/100). The report, fridge sheet and calendar reminder are ready below.`);
+    });
+  },
+  edit(el) { S.edit = { key: el.dataset.key, action: el.dataset.action }; render(); },
+  "edit-cancel"() { S.edit = null; render(); },
+  reopen(el) { track(el.dataset.key, "r", ""); },
+  rooms() {
+    const h = S.hh;
+    S.w = walkStore(h.house, h.room_layout, h.devices);
+    go("rooms");
+  },
+  async "save-rooms"() {
+    S.busy = true; render();
+    try {
+      S.hh = await api(`/api/household/${encodeURIComponent(S.hh.slug)}/rooms`, { rooms: S.w.rooms, device_rooms: S.w.placed, house: S.w.house });
+      S.busy = false; S.banner = "Rooms saved. The report's home map is updated."; go("household");
+    } catch (e) { S.busy = false; render(); toast(e.message, "error"); }
+  },
+};
+
+document.addEventListener("click", (e) => {
+  const el = e.target.closest("[data-act]");
+  if (!el || el.disabled) return;
+  const fn = ACT[el.dataset.act];
+  if (!fn) return;
+  e.preventDefault();
+  Promise.resolve(fn(el, e)).catch((er) => toast(er.message, "error"));
+});
+
+(async function boot() {
+  try {
+    await refreshState();
+    if (S.st.job && S.st.job.state === "running") {
+      pollJob(S.st.job.kind, S.st.job.kind === "scan" ? () => startWizard() : () => refreshState().then(() => go("home")));
+    } else if (S.st.scan_ready) {
+      await startWizard();
+    } else {
+      go("home");
+    }
+  } catch (e) {
+    app.innerHTML = `<div class="${CARD} mx-auto max-w-lg"><h1 class="text-lg font-semibold text-critical">Can't reach the check-up program</h1><p class="mt-2 text-sm text-slate-600">${esc(e.message)}</p></div>`;
+  }
+})();
+</script>
+</body>
+</html>

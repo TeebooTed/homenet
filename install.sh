@@ -28,7 +28,7 @@ done
 say() { printf '%s\n' "$*"; }
 
 if [ "$ACTION" = uninstall ]; then
-    rm -f "$BIN_DIR/$APP" "$BIN_DIR/$OLD_APP"
+    rm -f "$BIN_DIR/$APP" "$BIN_DIR/$APP-gui" "$BIN_DIR/$OLD_APP"
     rm -rf "$LIB_DIR" "$DATA_HOME/$OLD_APP"
     say "Removed $APP. Household reports in ~/homenet-checkups were kept; delete that folder yourself if you want them gone."
     exit 0
@@ -55,7 +55,7 @@ if [ -z "$PY" ]; then
     exit 1
 fi
 
-# ---- the program: one Python file (or the bundled .pyz) plus a small launcher
+# ---- the program: homenet.py (+ homenet_gui.py for the browser window), or the bundled .pyz, plus launchers
 if [ -f "$SRC_DIR/homenet.py" ]; then
     TOOL="$SRC_DIR/homenet.py"
 elif [ -f "$SRC_DIR/homenet.pyz" ]; then
@@ -65,8 +65,15 @@ else
     exit 1
 fi
 mkdir -p "$LIB_DIR" "$BIN_DIR"
-rm -f "$LIB_DIR/homenet.py" "$LIB_DIR/homenet.pyz" "$LIB_DIR/homenet_audit.py" "$LIB_DIR/homenet-checkup.pyz"
+rm -f "$LIB_DIR/homenet.py" "$LIB_DIR/homenet.pyz" "$LIB_DIR/homenet_audit.py" "$LIB_DIR/homenet_gui.py" "$LIB_DIR/homenet-checkup.pyz"
 cp "$TOOL" "$LIB_DIR/"
+if [ "$TOOL" = "$SRC_DIR/homenet.py" ]; then
+    if [ -f "$SRC_DIR/homenet_gui.py" ]; then
+        cp "$SRC_DIR/homenet_gui.py" "$LIB_DIR/"
+    else
+        say "Note: homenet_gui.py isn't here, so only the terminal version is installed (no browser window)."
+    fi
+fi
 TARGET="$LIB_DIR/$(basename "$TOOL")"
 cat > "$BIN_DIR/$APP" <<LAUNCHER
 #!/bin/sh
@@ -74,6 +81,13 @@ cat > "$BIN_DIR/$APP" <<LAUNCHER
 exec "$PY" "$TARGET" "\$@"
 LAUNCHER
 chmod 755 "$BIN_DIR/$APP"
+# homenet-gui: opens the point-and-click window in the browser (same as 'homenet --gui')
+cat > "$BIN_DIR/$APP-gui" <<LAUNCHER
+#!/bin/sh
+# Launcher installed by $APP's install.sh
+exec "$PY" "$TARGET" --gui "\$@"
+LAUNCHER
+chmod 755 "$BIN_DIR/$APP-gui"
 # tidy an install made under the old name
 if [ -e "$BIN_DIR/$OLD_APP" ] || [ -d "$DATA_HOME/$OLD_APP" ]; then
     rm -f "$BIN_DIR/$OLD_APP"; rm -rf "$DATA_HOME/$OLD_APP"
@@ -83,6 +97,7 @@ VERSION=$("$BIN_DIR/$APP" --version 2>/dev/null || echo "$APP")
 say "Installed $VERSION"
 say "  program:  $TARGET"
 say "  command:  $BIN_DIR/$APP   (uses $PY)"
+say "  window:   $BIN_DIR/$APP-gui   (point-and-click window in your web browser; 'homenet' with no options opens it too)"
 
 # ---- make sure the command can be found
 case ":$PATH:" in
@@ -136,4 +151,4 @@ else
     say "On macOS, the first scan may ask to let Terminal find devices on your local network: click Allow."
 fi
 say ""
-say "Run '$APP' with no options for the guided check-up, or '$APP --help' for everything else."
+say "Run '$APP' with no options (or '$APP-gui') for the point-and-click window, '$APP --text' for the terminal questions, or '$APP --help' for everything else."

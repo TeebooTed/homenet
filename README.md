@@ -4,7 +4,7 @@
 
 <p align="center"><i>Home network check-up · a project of nDessk</i></p>
 
-A friendly, permission-based home network audit with a focus on smart devices. Run it from a laptop connected to the household's Wi-Fi. It produces an HTML report with:
+A friendly, permission-based home network audit with a focus on smart devices. Run it from a laptop connected to the household's Wi-Fi, either in a **point-and-click window in the web browser** or in the terminal. It produces an HTML report with:
 
 - a grade and a tiered to-do list
 - **make, model, type and name for every device** it can identify: phones, computers, router, cameras, TVs, speakers, plugs, printers and more
@@ -34,7 +34,7 @@ sh install.sh
 ```
 
 What the installer does:
-- **Installs for you only**, with no admin rights: the program goes in `~/.local/share/homenet` and the `homenet` command in `~/.local/bin`.
+- **Installs for you only**, with no admin rights: the program goes in `~/.local/share/homenet` and the `homenet` and `homenet-gui` commands in `~/.local/bin`.
 - **Puts the command on your PATH,** asking first. It adds one line to `~/.zprofile` (zsh, the Mac default), `~/.bashrc` (bash on Linux), `~/.bash_profile` (bash on a Mac) or `~/.profile`. Open a new terminal window afterwards.
 - **Finds Python.** On a Mac without Python it starts Apple's free command line tools install; run the installer again when that finishes. On Linux it says which package to install.
 - **Checks optional Linux tools** (`ip`, `ping`, `nmcli`, `iw`): the check-up runs without them but sees less, and it prints the install command for Debian/Ubuntu and Fedora.
@@ -42,8 +42,9 @@ What the installer does:
 Afterwards:
 - **Update:** get the new version and run `sh install.sh` again.
 - **Uninstall:** `sh install.sh --uninstall`. Household reports in `~/homenet-checkups` are kept.
-- **Python users can install it as a package instead:** `pipx install .` (or `pip install .` in a virtual environment) gives the same `homenet` command.
+- **Python users can install it as a package instead:** `pipx install .` (or `pip install .` in a virtual environment) gives the same `homenet` command, plus `homenet-gui`.
 - **Older installs:** if an earlier copy was installed as `homenet-checkup`, the installer removes that old command and program folder. Reports are unaffected.
+- **Two commands:** `homenet` and `homenet-gui`. With no options, `homenet` opens the browser window; `homenet-gui` always opens it (the same as `homenet --gui`).
 
 Windows: use the `.exe` (see **Giving it to a friend** below), or run the file directly with Python.
 
@@ -51,7 +52,7 @@ Windows: use the `.exe` (see **Giving it to a friend** below), or run the file d
 
 1. Python 3 comes with Apple's Command Line Tools. Check with `python3 --version`; if macOS offers to install the tools, accept, or run `xcode-select --install`.
 2. Get the code: `git clone https://github.com/TeebooTed/homenet.git && cd homenet` (private repo, so git must be signed in to an account with access), or copy this folder over.
-3. `sh install.sh --yes`, then open a new Terminal window and run `homenet --version` (it should print `homenet 3.1`). If `homenet` isn't found, run `~/.local/bin/homenet --version`.
+3. `sh install.sh --yes`, then open a new Terminal window and run `homenet --version` (it should print `homenet 3.2`), then `homenet-gui` to open the browser window. If `homenet` isn't found, run `~/.local/bin/homenet --version`.
 4. The first scan may ask to let Terminal (or your terminal app) find devices on the **Local Network**: click **Allow**. Nearby Wi-Fi names need Location Services permission for the terminal app; without it macOS hides them and the lookalike-network check sees less.
 5. No administrator rights or `sudo` are needed.
 
@@ -60,16 +61,40 @@ Windows: use the `.exe` (see **Giving it to a friend** below), or run the file d
 1. `python3 --version` should be 3.8 or newer (install with `sudo apt install python3` if missing).
 2. Optional, so the check-up sees more: `sudo apt install iproute2 iputils-ping net-tools network-manager iw`. `ip` and `ping` find devices, `arp` (from `net-tools`) or `ip neigh` supplies MAC addresses, `nmcli` gives Wi-Fi details and nearby networks, and `iw` gives signal strength and WPS.
 3. `git clone https://github.com/TeebooTed/homenet.git && cd homenet`, then `sh install.sh --yes`.
-4. Open a new terminal and run `homenet --version`, then `homenet --household "Home"`.
+4. Open a new terminal and run `homenet --version` (it should print `homenet 3.2`), then `homenet-gui` to open the browser window, or `homenet --household "Home"` in the terminal.
 5. No `sudo` is needed to run Homenet.
 
-## Run it
+## The window (easiest)
+
+```bash
+homenet
+```
+
+With no options, it opens a window in the web browser. Without installing, run `python3 homenet.py`; on Windows, double-click the `.exe`. Everything the terminal version does is in the window:
+
+- **Households:** every home you've checked, with its grade, what's still open, and when the next check-up is due (marked *due soon* or *overdue*).
+- **New check-up:** the home's name, your name, how many floors it has, which internet checks to run, and a box to confirm you have permission. The scan's progress shows while it runs.
+- **Seven short steps afterwards:**
+  1. Name devices it couldn't identify.
+  2. Give the router's brand, if it couldn't tell.
+  3. Run the guest Wi-Fi test. Switch Wi-Fi networks and the page keeps working.
+  4. Walk around: type a room, tap where it is on the floor plan, then press **Measure here**.
+  5. Say which room each device is in.
+  6. Answer the yes / no / not sure questions, with last visit's answers filled in.
+  7. Check the summary and press **Create the report**.
+- **To-do list for each home:** grouped by urgency. **Mark done**, **Leave as is** (with a reason), **Reopen** or **Add note**; the report and fridge sheet update straight away. It also has buttons for the full report, the fridge sheet and the calendar reminder, **Rooms & map** to measure more rooms later, and **Check again** for the next visit.
+
+The window only works on this computer. The program serves it at `127.0.0.1`, so other devices can't reach it, and every request has to carry a random key that's in the link it opens. Keep the terminal window open while you use it; the **Close** button (or Ctrl+C) stops it. If the browser doesn't open, copy the link printed in the terminal.
+
+`homenet --gui` opens the window even with other options, for example `--offline` or `--network`, which then become its defaults. `homenet --text` asks everything in the terminal instead.
+
+## Run it in the terminal
 
 ```bash
 homenet --household "Aunt Jo" --auditor "Your Name"
 ```
 
-Without installing, the same works as `python3 homenet.py …`. Run `homenet` with no options for the guided easy mode, and `homenet --version` to see which version is installed.
+Without installing, the same works as `python3 homenet.py …`. `homenet --version` shows which version is installed.
 
 Takes about 1–3 minutes. Then it:
 
@@ -112,7 +137,8 @@ Each household gets its own folder (see **Keeping track across visits** below). 
 | `--router-brand Netgear` | Set the router brand for the settings guide, if it wasn't detected (remembered for next time) |
 | `--recheck-months 12` | Change this household's routine re-check interval (default 6 months) |
 | `--open` | Open the report in the browser when done |
-| *(no options at all)* | **Easy mode** for running it yourself: asks for a name for the home, runs everything, opens the report and fridge sheet |
+| `--gui` | Use the browser window (the default with no options at all) |
+| `--text` | On its own: the guided **easy mode** in the terminal. It asks for a name for the home, runs everything, then opens the report and fridge sheet |
 
 Each scan writes into the household's folder:
 
@@ -285,7 +311,9 @@ It follows the separation plan, including the "swap trick" where the guest netwo
 
 ## Giving it to a friend to run themselves
 
-Run with **no options**, the tool goes into easy mode:
+Run with **no options**, which is what double-clicking does, the tool opens the browser window. It guides them through the check-up step by step, then shows their to-do list with the report and fridge sheet. The terminal window that comes up alongside must stay open while they use it.
+
+`homenet --text` is the terminal-only easy mode:
 1. It asks what to call the home and confirms it's their network.
 2. It runs everything.
 3. It opens the report and the fridge sheet in the browser.
@@ -309,6 +337,14 @@ python3 packaging/build.py --exe
 
 PyInstaller can't build for another system. To get the Windows `.exe`, either run that on a Windows PC, or put this folder in a GitHub repository and run the **build** workflow (`.github/workflows/build.yml`, from the Actions tab). It builds Windows, Mac and Linux versions; download them from the run's Artifacts.
 
+**Changing the window's page:** it's `gui/page.html`, styled with [Tailwind CSS](https://tailwindcss.com). After editing it, rebuild with:
+
+```bash
+python3 packaging/build_gui.py
+```
+
+That needs Node.js and installs the pinned Tailwind version from `gui/package.json` the first time. It compiles only the styles the page uses and builds the page into `homenet_gui.py`, so running the tool still needs only Python and no internet.
+
 **What to send:**
 
 | Their computer | Send | They do |
@@ -321,8 +357,16 @@ PyInstaller can't build for another system. To get the Windows `.exe`, either ru
 - The `.exe` isn't code-signed, so SmartScreen warns. Some antivirus products flag network scanners built with PyInstaller. Signing the `.exe` with a code-signing certificate is the real fix.
 - On macOS 14 and later, the Terminal may ask for **Local Network** access: allow it, or the scan sees almost nothing. Without Location Services permission, macOS may hide nearby network names, so the lookalike check sees less.
 - Windows command output is read in English; on Windows set to another language, some Wi-Fi details may show as unknown.
+- If you hand out the Python files instead of the `.pyz`, send `homenet.py` and `homenet_gui.py` together; without `homenet_gui.py` it falls back to asking in the terminal.
 - Results land in the friend's own `homenet-checkups` folder. Ask them to send you `latest-report.html` (or the whole household folder) if they want your help.
 
+## Changes in 3.2 (browser window)
+
+- **New point-and-click window** in the web browser (upstream addition): `homenet` with no options, `homenet --gui` or `homenet-gui` opens it; `homenet --text` keeps the terminal questions. The installer adds the `homenet-gui` command on macOS and Linux, and installs `homenet_gui.py` next to `homenet.py`.
+- The window is branded **Homenet** with the nDessk square logo in its header and browser-tab icon, matching the reports.
+- **Window security:** the server already listened only on `127.0.0.1` and checked the Host and Origin headers and a random per-run key. Added: household folders reached through a symlink that points outside the reports folder are refused; such folders are also left out of the household list, and tightening permissions no longer follows symlinks (which could have changed the permissions of whatever the link pointed to); the network range typed in the window must be a private IPv4 range; a malformed `Content-Length` gets a clear error; `/favicon.ico` serves the nDessk logo.
+- The invalid-network check from 3.1 now lives in the shared scan code, so it applies to the window as well as the terminal.
+- Reports, fridge sheet and index stay branded as in 3.1.
 
 ## Changes in 3.1 (Homenet rebrand and review)
 

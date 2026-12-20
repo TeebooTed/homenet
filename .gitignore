@@ -28,3 +28,4 @@ Thumbs.db
 .idea/
 .vscode/
 .ruff_cache/
+gui/node_modules/

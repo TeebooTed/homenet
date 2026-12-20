@@ -61,7 +61,7 @@ def brand_header(title, tagline="Home network check-up"):
             f"<div><h1>{html.escape(title)}</h1><div class='by'>{html.escape(tagline)} · a project of nDessk</div></div></div>")
 
 
-VERSION = "3.1"
+VERSION = "3.2"
 SYSTEM = platform.system()  # 'Linux', 'Darwin', 'Windows'
 
 # Ports worth knowing about on a home network, and why.
@@ -152,8 +152,16 @@ def run(cmd, timeout=10):
         return ""
 
 
+LOG_LISTENERS = []  # the GUI listens here to show progress
+
+
 def log(msg):
     print(f"  {msg}", file=sys.stderr, flush=True)
+    for fn in LOG_LISTENERS:
+        try:
+            fn(msg)
+        except Exception:
+            pass
 
 
 # --------------------------------------------------------- network basics
@@ -2485,11 +2493,16 @@ def interview(prev=None, skip=()):
     return answers
 
 
+def unidentified_devices(devices, gw, me):
+    """Devices the scan couldn't pin down: the household may recognise them."""
+    todo = [d for d in devices if d["ip"] not in (gw, me)]
+    return [d for d in todo if (lambda c: c["category"] in ("unknown", "generic_iot") or c["confidence"] == "low"
+                                and c["category"] != "personal")(classify(d))]
+
+
 def label_devices(devices, gw, me):
     """Let the household name devices the scan couldn't pin down. Their answer becomes the strongest clue."""
-    todo = [d for d in devices if d["ip"] not in (gw, me)]
-    todo = [d for d in todo if (lambda c: c["category"] in ("unknown", "generic_iot") or c["confidence"] == "low"
-                                and c["category"] != "personal")(classify(d))]
+    todo = unidentified_devices(devices, gw, me)
     if not todo:
         return
     print(f"\n{len(todo)} device(s) couldn't be identified for sure. If the household recognises one, type what it is "
@@ -3534,24 +3547,44 @@ def room_walk(gw, layout=None, house=None):
                 pos = parse_spot(spot, house)
             except ValueError as ex:
                 print(f"    {ex}")
-        samples = []
-        for _ in range(2 if SYSTEM == "Darwin" else 4):
-            v = wifi_signal()
-            if v is not None:
-                samples.append(v)
-            time.sleep(0.6)
-        dbm = sorted(samples)[len(samples) // 2] if samples else None
-        ps = ping_stats(gw) if gw else {}
-        loss = round(100 * (1 - ps["received"] / ps["sent"])) if ps.get("sent") else None
-        word = signal_word(dbm)[0]
-        r = {"room": name[:40], "dbm": dbm, "word": word, "ping_ms": ps.get("avg_ms"), "loss_pct": loss}
-        if pos:
-            r.update(floor=pos["floor"], row=pos["row"], col=pos["col"])
+        r = measure_room(name, gw, pos)
         rooms.append(r)
-        print(f"    {name}: {f'{dbm} dBm' if dbm is not None else 'signal unreadable'} ({word})"
-              + (f", router round-trip {ps['avg_ms']} ms" if ps.get("avg_ms") is not None else "")
-              + (f", {loss}% lost" if loss else ""))
+        reading = f"{r['dbm']} dBm" if r["dbm"] is not None else "signal unreadable"
+        print(f"    {name}: {reading} ({r['word']})"
+              + (f", router round-trip {r['ping_ms']} ms" if r["ping_ms"] is not None else "")
+              + (f", {r['loss_pct']}% lost" if r["loss_pct"] else ""))
     return rooms
+
+
+def measure_room(name, gw, pos=None):
+    """Wi-Fi signal (median of a few readings) and the router round-trip, measured where the laptop is now."""
+    samples = []
+    for _ in range(2 if SYSTEM == "Darwin" else 4):
+        v = wifi_signal()
+        if v is not None:
+            samples.append(v)
+        time.sleep(0.6)
+    dbm = sorted(samples)[len(samples) // 2] if samples else None
+    ps = ping_stats(gw) if gw else {}
+    loss = round(100 * (1 - ps["received"] / ps["sent"])) if ps.get("sent") else None
+    r = {"room": name[:40], "dbm": dbm, "word": signal_word(dbm)[0], "ping_ms": ps.get("avg_ms"), "loss_pct": loss}
+    if pos:
+        r.update(floor=pos["floor"], row=pos["row"], col=pos["col"])
+    return r
+
+
+def placement_list(devices, gw, me, names, prev):
+    """(device, map key, what to call it, suggested room) for each device, router first, then the riskiest."""
+    order = sorted((d for d in devices if d["ip"] != me),
+                   key=lambda d: (d["ip"] != gw, -(d.get("risk") or {}).get("score", 0), d["ip"]))
+    out = []
+    for d in order:
+        c = d.get("class") or classify(d)
+        label = d.get("user_label") or c.get("name") or make_model(c) or c.get("category_label") or "device"
+        guess = prev.get(place_key(d)) or room_from_text(
+            " ".join(str(x or "") for x in (d.get("user_label"), c.get("name"), d.get("hostname"))), names)
+        out.append((d, place_key(d), "the router" if d["ip"] == gw else label, guess))
+    return out
 
 
 def place_devices(devices, gw, me, room_names, prev=None):
@@ -3560,15 +3593,8 @@ def place_devices(devices, gw, me, room_names, prev=None):
     names = list(dict.fromkeys(room_names))
     print("\nPlace devices on the home map. Type a room for each (a new name is fine), Enter keeps the [suggestion], "
           "'-' = don't place, 'q' = stop." + (f"\n  Rooms so far: {', '.join(names)}" if names else ""))
-    order = sorted((d for d in devices if d["ip"] != me),
-                   key=lambda d: (d["ip"] != gw, -(d.get("risk") or {}).get("score", 0), d["ip"]))
     out = {}
-    for d in order:
-        k = place_key(d)
-        c = d.get("class") or classify(d)
-        label = d.get("user_label") or c.get("name") or make_model(c) or c.get("category_label") or "device"
-        guess = prev.get(k) or room_from_text(" ".join(str(x or "") for x in (d.get("user_label"), c.get("name"), d.get("hostname"))), names)
-        who = "the router" if d["ip"] == gw else label
+    for d, k, who, guess in placement_list(devices, gw, me, names, prev):
         a = input(f"  {d['ip']:<15} {who[:40]}{f' [{guess}]' if guess else ''}: ").strip()
         if a.lower() == "q":
             break
@@ -4305,6 +4331,34 @@ def write_index(home):
     return path
 
 
+def apply_track(tr, it, verb, note=None):
+    """d = done, a = accept the risk (note is the reason), r = reopen, n = add a note. Returns True if anything changed."""
+    if verb == "d":
+        if it["key"].startswith("answer:"):  # nothing to scan for: the household's word is the check
+            tr.setdefault("answers", {})[it["key"][7:]] = True
+            it["status"], it["fixed_on"] = "fixed", today()
+            _hist(it, "fixed", note or "confirmed by the household")
+        else:
+            it["status"] = "done"
+            _hist(it, "marked done", note)
+    elif verb == "a":
+        if not note:
+            raise ValueError("Say why this is being left as is.")
+        it["status"], it["accepted_reason"] = "accepted", note
+        _hist(it, "accepted", note)
+    elif verb == "r":
+        it["status"] = "open"
+        it.pop("fixed_on", None)
+        _hist(it, "reopened", "reopened by hand")
+    elif verb == "n":
+        if not note:
+            return False
+        _hist(it, "note", note)
+    else:
+        raise ValueError(f"unknown action {verb!r}")
+    return True
+
+
 def track_session(folder, rebuild):
     """Interactive: mark items done / accepted / reopened and add notes, then rebuild the latest report."""
     tr = load_tracker(folder)
@@ -4340,38 +4394,20 @@ def track_session(folder, rebuild):
         except (ValueError, IndexError):
             print("  ? use the numbers from the list")
             continue
+        if verb not in ("d", "a", "r", "n"):
+            print("  ? unknown command")
+            continue
+        note = None
         if verb == "d":
             note = input("  What was done? (optional) ").strip() or None
-            for it in picked:
-                if it["key"].startswith("answer:"):  # nothing to scan for: the household's word is the check
-                    tr.setdefault("answers", {})[it["key"][7:]] = True
-                    it["status"], it["fixed_on"] = "fixed", today()
-                    _hist(it, "fixed", note or "confirmed by the household")
-                else:
-                    it["status"] = "done"
-                    _hist(it, "marked done", note)
-                changed.append(it["title"])
         elif verb == "a":
-            reason = ""
-            while not reason:
-                reason = input("  Why is this being accepted (left as is)? ").strip()
-            for it in picked:
-                it["status"], it["accepted_reason"] = "accepted", reason
-                _hist(it, "accepted", reason)
-                changed.append(it["title"])
-        elif verb == "r":
-            for it in picked:
-                it["status"] = "open"
-                it.pop("fixed_on", None)
-                _hist(it, "reopened", "reopened by hand")
-                changed.append(it["title"])
+            while not note:
+                note = input("  Why is this being accepted (left as is)? ").strip()
         elif verb == "n":
             note = input("  Note: ").strip()
-            for it in picked:
-                if note:
-                    _hist(it, "note", note)
-        else:
-            print("  ? unknown command")
+        for it in picked:
+            if apply_track(tr, it, verb, note) and verb != "n":
+                changed.append(it["title"])
     if changed:
         tr.setdefault("work_log", []).append({"date": today(), "time": dt.datetime.now().strftime("%Y%m%d-%H%M%S"), "items": changed})
     save_tracker(folder, tr)
@@ -4423,6 +4459,8 @@ def write_outputs(data, out_dir, stamp=None, compare_path=None, no_compare=False
         tr.setdefault("answers", {}).update({k: v for k, v in (data.get("answers") or {}).items()})
         if data.get("router_brand"):
             tr["router_brand"] = data["router_brand"]
+        if data.get("recheck_months"):
+            tr["recheck_months"] = int(data["recheck_months"])
     if mode in ("scan", "rooms"):
         if data.get("house"):
             tr["house"] = data["house"]
@@ -4514,167 +4552,48 @@ def run_guest_test(data):
     return res
 
 
-def main():
-    ap = argparse.ArgumentParser(prog="homenet", description="Homenet: friendly home network check-up (a project of nDessk).")
-    ap.add_argument("--version", action="version", version=f"%(prog)s {VERSION}")
-    ap.add_argument("--household", help="Whose home this is, e.g. 'Aunt Jo'")
-    ap.add_argument("--auditor", default=os.environ.get("USER") or os.environ.get("USERNAME") or "a friend")
-    ap.add_argument("--no-interview", action="store_true", help="Skip the questions, device naming and guest test prompt")
-    ap.add_argument("--network", help="Override subnet to scan, e.g. 192.168.1.0/24")
-    ap.add_argument("--home-dir", default=DEFAULT_HOME,
-                    help=f"Where household folders live (default {DEFAULT_HOME}; or set HOMENET_HOME)")
-    ap.add_argument("--out", help="Folder for this household's files (default: <home-dir>/<household>)")
-    ap.add_argument("--track", metavar="HOUSEHOLD", help="Mark items done/accepted and add notes, then rebuild the report")
-    ap.add_argument("--list", action="store_true", help="List all households and what's due")
-    ap.add_argument("--index", action="store_true", help="Rebuild the all-households index page")
-    ap.add_argument("--yes", action="store_true", help="Skip the permission prompt (owner already agreed)")
-    ap.add_argument("--oui-file", help="Use this IEEE oui.csv / Wireshark manuf file for MAC vendors")
-    ap.add_argument("--offline", action="store_true",
-                    help="No internet lookups at all (vendor list, CISA list, public IP / Shodan); uses cached lists")
-    ap.add_argument("--no-exposure-check", action="store_true",
-                    help="Don't send the home's public IP to ipify/Shodan InternetDB")
-    ap.add_argument("--compare", metavar="JSON", help="Compare with this earlier network-data-*.json "
-                                                      "(default: the latest one for the same household in --out)")
-    ap.add_argument("--no-compare", action="store_true", help="Don't compare with an earlier check")
-    ap.add_argument("--guest-check", metavar="JSON", help="Run only the guest/IoT isolation test against a saved scan "
-                                                          "(connect to the guest Wi-Fi first)")
-    ap.add_argument("--rerender", metavar="JSON", help="Rebuild a report from a saved network-data-*.json (no scan)")
-    ap.add_argument("--rooms", metavar="HOUSEHOLD", help="Walk the home measuring Wi-Fi per room and/or place devices on the "
-                                                         "home map, then update the latest report")
-    ap.add_argument("--floors", metavar="N", help="Floors above ground for the home map (1-3), with 'b' for a basement, e.g. 2b")
-    ap.add_argument("--no-rooms", action="store_true", help="Don't offer the Wi-Fi walk-around or the home map during a scan")
-    ap.add_argument("--no-dns-check", action="store_true", help="Skip the DNS hijack check")
-    ap.add_argument("--router-brand", help="Router brand for the step-by-step settings guide (e.g. Netgear), if not detected")
-    ap.add_argument("--recheck-months", type=int, help="Routine re-check interval for this household (default 6)")
-    ap.add_argument("--open", action="store_true", help="Open the report in the web browser when done")
-    for st in (sys.stdout, sys.stderr):  # Windows consoles can't print every character; never crash over it
-        try:
-            st.reconfigure(errors="replace")
-        except Exception:
-            pass
-    easy = len(sys.argv) == 1
-    args = ap.parse_args()
-    if easy:
-        print("\nHomenet: home network check-up\n==============================\nThis checks the Wi-Fi network this computer is connected to: "
-              "which devices are on it, which ones look risky, and what to fix. It doesn't change anything or try any passwords.\n"
-              "It takes a few minutes. Keep this window open.\n")
-        args.household = input("What should we call this home? (e.g. The Smiths) [My home]: ").strip() or "My home"
-        me_ = os.environ.get("USER") or os.environ.get("USERNAME") or ""
-        args.auditor = input(f"Your name, shown on the report [{me_ or 'skip'}]: ").strip() or me_ or "you"
-        args.open = True
+def finish_scan(data, out_dir, home, compare_path=None, no_compare=False):
+    """Analyse a finished scan (plus the household's answers) and write the report, fridge sheet and tracker."""
+    if data.get("wps"):  # the scan saw WPS itself: that beats the household's memory
+        data.setdefault("answers", {})["wps_off"] = not data["wps"]["on"]
+    return write_outputs(data, out_dir, compare_path=compare_path, no_compare=no_compare, mode="scan", home=home)
 
-    def saved(path):
-        with open(path, encoding="utf-8") as fh:
-            return json.load(fh)["data"]
 
-    home = os.path.abspath(os.path.expanduser(args.home_dir))
-    house_arg = None
-    if args.floors:
-        try:
-            house_arg = parse_floors(args.floors)
-        except ValueError as ex:
-            ap.error(f"--floors: {ex}")
-    if args.index or args.list:
-        idx = write_index(home)
-        if args.list:
-            for name in sorted(os.listdir(home)) if os.path.isdir(home) else []:
-                f = os.path.join(home, name)
-                if os.path.exists(os.path.join(f, "tracker.json")):
-                    tr = load_tracker(f)
-                    cnt, sev = tracker_summary(tr)
-                    due, why = suggested_next_visit(tr)
-                    cur = tr.get("current") or {}
-                    print(f"  {tr.get('household') or name:<28} {cur.get('grade') or '?'} {str(cur.get('score') or ''):>3}  "
-                          f"{sev['critical']} urgent, {cnt['open'] + cnt['reopened']} open, {cnt['fixed']} fixed  "
-                          f"next: {due}{' (OVERDUE)' if due <= dt.date.today() else ' (due soon)' if (due - dt.date.today()).days <= 30 else ''}")
-        print(f"Index: {idx}" if idx else f"No households yet in {home}")
-        return
-    if args.track:
-        folder = args.out or os.path.join(home, slugify(args.track))
-        tr0 = load_tracker(folder)
-        if not tr0.get("visits"):
-            sys.exit(f"No check-ups found for '{args.track}' in {folder}.")
+def update_rooms(folder, rooms, placed, house, home, compare_path=None, no_compare=False):
+    """Add a Wi-Fi walk-around and/or device rooms to the household's latest check-up and rebuild its report."""
+    tr0 = load_tracker(folder)
+    if not tr0.get("visits"):
+        raise ValueError("No check-ups yet for this household. Run a check-up first.")
+    src = os.path.join(folder, tr0["visits"][-1]["scan"])
+    with open(src, encoding="utf-8") as fh:
+        full = json.load(fh)
+    d = full["data"]
+    if house:
+        d["house"] = house
+    names = {r["room"].lower() for r in rooms or []}
+    d["rooms"] = [r for r in d.get("rooms") or [] if r["room"].lower() not in names] + list(rooms or [])
+    if placed:
+        d["device_rooms"] = {**(d.get("device_rooms") or {}), **placed}
+    with open(src, "w", encoding="utf-8") as fh:
+        json.dump(full, fh, indent=2, default=str)
+    d["_kev"] = load_kev(offline=True)
+    return write_outputs(d, folder, source=src, no_compare=no_compare, compare_path=compare_path, mode="rooms",
+                         only_latest=True, home=home)
 
-        def rebuild():
-            src = os.path.join(folder, tr0["visits"][-1]["scan"])
-            d = saved(src)
-            d["_kev"] = load_kev(offline=True)
-            write_outputs(d, folder, compare_path=args.compare, no_compare=args.no_compare, source=src,
-                          mode="track", only_latest=True, home=home)
-        track_session(folder, rebuild)
-        return
 
-    if args.rooms:
-        folder = args.out or os.path.join(home, slugify(args.rooms))
-        tr0 = load_tracker(folder)
-        if not tr0.get("visits"):
-            sys.exit(f"No check-ups found for '{args.rooms}' in {folder}. Run a check-up first.")
-        src = os.path.join(folder, tr0["visits"][-1]["scan"])
-        with open(src, encoding="utf-8") as fh:
-            full = json.load(fh)
-        d = full["data"]
-        try:
-            gw_now = gateway_and_prefix(local_ip())[0]
-        except OSError:
-            gw_now = None
-        rooms = []
-        if input("Walk around measuring Wi-Fi in each room? (y/n) ").strip().lower()[:1] == "y":
-            d["house"] = house_arg or ask_floors(tr0.get("house"))
-            rooms = room_walk(gw_now or d.get("gateway"), tr0.get("room_layout"), d["house"])
-        names = {r["room"].lower() for r in rooms}
-        d["rooms"] = [r for r in d.get("rooms") or [] if r["room"].lower() not in names] + rooms
-        placed = None
-        if input("Place devices on the home map (which room each one is in)? (y/n) ").strip().lower()[:1] == "y":
-            known = [r["room"] for r in d["rooms"]] + [v["name"] for v in (tr0.get("room_layout") or {}).values()]
-            placed = place_devices(d["devices"], d.get("gateway"), d.get("my_ip"), known + list((tr0.get("device_rooms") or {}).values()),
-                                   tr0.get("device_rooms"))
-            d["device_rooms"] = {**(d.get("device_rooms") or {}), **placed}
-        if not rooms and not placed:
-            return
-        with open(src, "w", encoding="utf-8") as fh:
-            json.dump(full, fh, indent=2, default=str)
-        d["_kev"] = load_kev(offline=True)
-        write_outputs(d, folder, source=src, no_compare=args.no_compare, compare_path=args.compare, mode="rooms",
-                      only_latest=True, home=home)
-        return
-
-    if args.rerender or args.guest_check:
-        src = args.rerender or args.guest_check
-        data = saved(src)
-        data["_kev"] = load_kev(offline=args.offline)
-        suffix, mode = "-v2", "rerender"
-        if args.guest_check:
-            log(f"Guest isolation test against the scan of {data['household']} ({data.get('date')}).")
-            data["guest_test"] = guest_isolation_test(data)
-            suffix, mode = "-guest", "guest"
-        stamp = re.search(r"(\d{8}-\d{4,6})", os.path.basename(src))
-        write_outputs(data, args.out or os.path.dirname(os.path.abspath(src)),
-                      (stamp.group(1) + suffix) if stamp else None, args.compare, args.no_compare, source=src,
-                      mode=mode, home=home)
-        return
-    if not args.household:
-        ap.error("--household is required (unless using --track, --list, --index, --rerender or --guest-check)")
-
-    out_dir = args.out or os.path.join(home, slugify(args.household))
-    tr = load_tracker(out_dir, args.household)
-    print(f"\nHomenet v{VERSION} check-up for: {args.household}"
-          + (f" (visit {len(tr.get('visits', [])) + 1}; files in {out_dir})" if tr.get("visits") else f" (files in {out_dir})"))
-    if not args.yes:
-        ok = input("Is this your own network, or has its owner said you can check it? (yes/no) " if easy else
-                   "Has the network owner given you permission to scan this network? (yes/no) ").strip().lower()
-        if ok not in ("y", "yes"):
-            sys.exit("Stopping: only scan networks you have permission to scan.")
-
+def collect_scan(opts, tr):
+    """The scan itself (no questions asked). opts has household, auditor, network, offline, no_exposure_check,
+    no_dns_check, oui_file and router_brand; tr is the household's tracker. Returns the scan data."""
     me = local_ip()
     gw, prefix = gateway_and_prefix(me)
     try:
-        net = ipaddress.ip_network(args.network or f"{me}/{max(prefix, 22)}", strict=False)
+        net = ipaddress.ip_network(opts.network or f"{me}/{max(prefix, 22)}", strict=False)
     except ValueError:
-        sys.exit(f"--network {args.network!r} isn't a valid IPv4 network; use a form like 192.168.1.0/24.")
+        raise ValueError(f"The network range {opts.network!r} isn't valid; use a form like 192.168.1.0/24.") from None
     if net.version != 4:
-        sys.exit("--network must be an IPv4 network, e.g. 192.168.1.0/24.")
+        raise ValueError("The network range must be an IPv4 network, e.g. 192.168.1.0/24.")
     if not net.is_private:
-        sys.exit(f"{net} is not a private home network range; refusing to scan.")
+        raise ValueError(f"{net} is not a private home network range; refusing to scan.")
     log(f"This computer: {me}   Router: {gw}   Network: {net}")
 
     log("Reading Wi-Fi and DNS settings, and listening for nearby Wi-Fi networks ...")
@@ -4682,8 +4601,8 @@ def main():
     survey = wifi_survey(wifi.get("raw") if SYSTEM == "Darwin" else None)
     here = next((n for n in survey if n.get("connected") and n.get("dbm") is not None), None)
     wifi["dbm"] = here["dbm"] if here else wifi_signal()
-    oui_db, oui_src = load_oui(args.oui_file, args.offline)
-    kev = load_kev(offline=args.offline)
+    oui_db, oui_src = load_oui(opts.oui_file, opts.offline)
+    kev = load_kev(offline=opts.offline)
 
     log("Listening for devices announcing themselves (Bonjour, UPnP, ONVIF) ...")
     with cf.ThreadPoolExecutor(3) as ex:
@@ -4743,18 +4662,18 @@ def main():
     log("Checking IPv6 (public addresses, devices using it, the router's IPv6 firewall) ...")
     v6 = ipv6_check((upnp.get(gw) or {}).get("locations"), devices)
     dnsc = None
-    if not args.no_dns_check:
-        log("Checking that DNS tells the truth" + (" (local check only: --offline) ..." if args.offline else
+    if not opts.no_dns_check:
+        log("Checking that DNS tells the truth" + (" (local check only: --offline) ..." if opts.offline else
             " (popular site names are also looked up via Cloudflare/Google encrypted DNS) ..."))
-        dnsc = dns_check(dns, gw, online=not args.offline)
+        dnsc = dns_check(dns, gw, online=not opts.offline)
 
     exposure = None
-    if not (args.offline or args.no_exposure_check):
+    if not (opts.offline or opts.no_exposure_check):
         log("Checking what the internet can see (sends only this home's public IP to ipify.org and Shodan InternetDB) ...")
         exposure = exposure_check(upnp.get(gw, {}).get("locations"))
 
     data = {
-        "household": args.household, "auditor": args.auditor,
+        "household": opts.household, "auditor": opts.auditor,
         "date": dt.datetime.now().strftime("%B %d, %Y %H:%M"),
         "my_ip": me, "gateway": gw, "network": str(net), "wifi": {k: v for k, v in wifi.items() if k != "raw"},
         "dns": dns, "devices": devices, "answers": {},
@@ -4763,13 +4682,180 @@ def main():
         "kev_catalog": (kev or {}).get("catalogVersion"),
         "stats": {"mdns": len(mdns), "wsd": len(wsd)}, "_kev": kev,
         "wifi_survey": survey, "wps": wps, "ipv6": v6, "dns_check": dnsc, "rooms": [],
-        "router_brand": args.router_brand or tr.get("router_brand"),
+        "router_brand": opts.router_brand or tr.get("router_brand"),
     }
-    if args.recheck_months:
-        tr["recheck_months"] = args.recheck_months
     for d in devices:  # names the household gave devices on earlier visits
         if d.get("mac") in tr.get("labels", {}):
             d["user_label"] = tr["labels"][d["mac"]]
+    data["_wps_found"] = bool(wps)
+    return data
+
+
+def main():
+    ap = argparse.ArgumentParser(prog="homenet", description="Homenet: friendly home network check-up (a project of nDessk).")
+    ap.add_argument("--version", action="version", version=f"%(prog)s {VERSION}")
+    ap.add_argument("--household", help="Whose home this is, e.g. 'Aunt Jo'")
+    ap.add_argument("--auditor", default=os.environ.get("USER") or os.environ.get("USERNAME") or "a friend")
+    ap.add_argument("--no-interview", action="store_true", help="Skip the questions, device naming and guest test prompt")
+    ap.add_argument("--network", help="Override subnet to scan, e.g. 192.168.1.0/24")
+    ap.add_argument("--home-dir", default=DEFAULT_HOME,
+                    help=f"Where household folders live (default {DEFAULT_HOME}; or set HOMENET_HOME)")
+    ap.add_argument("--out", help="Folder for this household's files (default: <home-dir>/<household>)")
+    ap.add_argument("--track", metavar="HOUSEHOLD", help="Mark items done/accepted and add notes, then rebuild the report")
+    ap.add_argument("--list", action="store_true", help="List all households and what's due")
+    ap.add_argument("--index", action="store_true", help="Rebuild the all-households index page")
+    ap.add_argument("--yes", action="store_true", help="Skip the permission prompt (owner already agreed)")
+    ap.add_argument("--oui-file", help="Use this IEEE oui.csv / Wireshark manuf file for MAC vendors")
+    ap.add_argument("--offline", action="store_true",
+                    help="No internet lookups at all (vendor list, CISA list, public IP / Shodan); uses cached lists")
+    ap.add_argument("--no-exposure-check", action="store_true",
+                    help="Don't send the home's public IP to ipify/Shodan InternetDB")
+    ap.add_argument("--compare", metavar="JSON", help="Compare with this earlier network-data-*.json "
+                                                      "(default: the latest one for the same household in --out)")
+    ap.add_argument("--no-compare", action="store_true", help="Don't compare with an earlier check")
+    ap.add_argument("--guest-check", metavar="JSON", help="Run only the guest/IoT isolation test against a saved scan "
+                                                          "(connect to the guest Wi-Fi first)")
+    ap.add_argument("--rerender", metavar="JSON", help="Rebuild a report from a saved network-data-*.json (no scan)")
+    ap.add_argument("--rooms", metavar="HOUSEHOLD", help="Walk the home measuring Wi-Fi per room and/or place devices on the "
+                                                         "home map, then update the latest report")
+    ap.add_argument("--floors", metavar="N", help="Floors above ground for the home map (1-3), with 'b' for a basement, e.g. 2b")
+    ap.add_argument("--no-rooms", action="store_true", help="Don't offer the Wi-Fi walk-around or the home map during a scan")
+    ap.add_argument("--no-dns-check", action="store_true", help="Skip the DNS hijack check")
+    ap.add_argument("--router-brand", help="Router brand for the step-by-step settings guide (e.g. Netgear), if not detected")
+    ap.add_argument("--recheck-months", type=int, help="Routine re-check interval for this household (default 6)")
+    ap.add_argument("--open", action="store_true", help="Open the report in the web browser when done")
+    ap.add_argument("--gui", action="store_true", help="Use the point-and-click window in the web browser "
+                                                       "(the default when run with no options)")
+    ap.add_argument("--text", action="store_true", help="With no other options: ask the questions in this terminal "
+                                                        "instead of opening the browser window")
+    for st in (sys.stdout, sys.stderr):  # Windows consoles can't print every character; never crash over it
+        try:
+            st.reconfigure(errors="replace")
+        except Exception:
+            pass
+    easy = sys.argv[1:] in ([], ["--text"])
+    args = ap.parse_args()
+    home = os.path.abspath(os.path.expanduser(args.home_dir))
+    if args.gui or (easy and not args.text):
+        try:
+            import homenet_gui
+        except ImportError:
+            if args.gui:
+                sys.exit("The window version (homenet_gui.py) isn't next to this file. Run without --gui to use the terminal.")
+            print("(The window version isn't installed here, so the questions are asked in this terminal.)")
+        else:
+            homenet_gui.serve(home, {"auditor": "" if easy else args.auditor, "network": args.network,
+                                     "offline": args.offline, "oui_file": args.oui_file})
+            return
+    if easy:
+        print("\nHomenet: home network check-up\n==============================\nThis checks the Wi-Fi network this computer is connected to: "
+              "which devices are on it, which ones look risky, and what to fix. It doesn't change anything or try any passwords.\n"
+              "It takes a few minutes. Keep this window open.\n")
+        args.household = input("What should we call this home? (e.g. The Smiths) [My home]: ").strip() or "My home"
+        me_ = os.environ.get("USER") or os.environ.get("USERNAME") or ""
+        args.auditor = input(f"Your name, shown on the report [{me_ or 'skip'}]: ").strip() or me_ or "you"
+        args.open = True
+
+    def saved(path):
+        with open(path, encoding="utf-8") as fh:
+            return json.load(fh)["data"]
+
+    house_arg = None
+    if args.floors:
+        try:
+            house_arg = parse_floors(args.floors)
+        except ValueError as ex:
+            ap.error(f"--floors: {ex}")
+    if args.index or args.list:
+        idx = write_index(home)
+        if args.list:
+            for name in sorted(os.listdir(home)) if os.path.isdir(home) else []:
+                f = os.path.join(home, name)
+                if os.path.exists(os.path.join(f, "tracker.json")):
+                    tr = load_tracker(f)
+                    cnt, sev = tracker_summary(tr)
+                    due, why = suggested_next_visit(tr)
+                    cur = tr.get("current") or {}
+                    print(f"  {tr.get('household') or name:<28} {cur.get('grade') or '?'} {str(cur.get('score') or ''):>3}  "
+                          f"{sev['critical']} urgent, {cnt['open'] + cnt['reopened']} open, {cnt['fixed']} fixed  "
+                          f"next: {due}{' (OVERDUE)' if due <= dt.date.today() else ' (due soon)' if (due - dt.date.today()).days <= 30 else ''}")
+        print(f"Index: {idx}" if idx else f"No households yet in {home}")
+        return
+    if args.track:
+        folder = args.out or os.path.join(home, slugify(args.track))
+        tr0 = load_tracker(folder)
+        if not tr0.get("visits"):
+            sys.exit(f"No check-ups found for '{args.track}' in {folder}.")
+
+        def rebuild():
+            src = os.path.join(folder, tr0["visits"][-1]["scan"])
+            d = saved(src)
+            d["_kev"] = load_kev(offline=True)
+            write_outputs(d, folder, compare_path=args.compare, no_compare=args.no_compare, source=src,
+                          mode="track", only_latest=True, home=home)
+        track_session(folder, rebuild)
+        return
+
+    if args.rooms:
+        folder = args.out or os.path.join(home, slugify(args.rooms))
+        tr0 = load_tracker(folder)
+        if not tr0.get("visits"):
+            sys.exit(f"No check-ups found for '{args.rooms}' in {folder}. Run a check-up first.")
+        src = os.path.join(folder, tr0["visits"][-1]["scan"])
+        with open(src, encoding="utf-8") as fh:
+            full = json.load(fh)
+        d = full["data"]
+        try:
+            gw_now = gateway_and_prefix(local_ip())[0]
+        except OSError:
+            gw_now = None
+        rooms = []
+        if input("Walk around measuring Wi-Fi in each room? (y/n) ").strip().lower()[:1] == "y":
+            d["house"] = house_arg or ask_floors(tr0.get("house"))
+            rooms = room_walk(gw_now or d.get("gateway"), tr0.get("room_layout"), d["house"])
+        placed = None
+        if input("Place devices on the home map (which room each one is in)? (y/n) ").strip().lower()[:1] == "y":
+            known = [r["room"] for r in rooms + (d.get("rooms") or [])] + [v["name"] for v in (tr0.get("room_layout") or {}).values()]
+            placed = place_devices(d["devices"], d.get("gateway"), d.get("my_ip"), known + list((tr0.get("device_rooms") or {}).values()),
+                                   tr0.get("device_rooms"))
+        if rooms or placed:
+            update_rooms(folder, rooms, placed, d.get("house"), home, compare_path=args.compare, no_compare=args.no_compare)
+        return
+
+    if args.rerender or args.guest_check:
+        src = args.rerender or args.guest_check
+        data = saved(src)
+        data["_kev"] = load_kev(offline=args.offline)
+        suffix, mode = "-v2", "rerender"
+        if args.guest_check:
+            log(f"Guest isolation test against the scan of {data['household']} ({data.get('date')}).")
+            data["guest_test"] = guest_isolation_test(data)
+            suffix, mode = "-guest", "guest"
+        stamp = re.search(r"(\d{8}-\d{4,6})", os.path.basename(src))
+        write_outputs(data, args.out or os.path.dirname(os.path.abspath(src)),
+                      (stamp.group(1) + suffix) if stamp else None, args.compare, args.no_compare, source=src,
+                      mode=mode, home=home)
+        return
+    if not args.household:
+        ap.error("--household is required (unless using --track, --list, --index, --rerender or --guest-check)")
+
+    out_dir = args.out or os.path.join(home, slugify(args.household))
+    tr = load_tracker(out_dir, args.household)
+    print(f"\nHomenet v{VERSION} check-up for: {args.household}"
+          + (f" (visit {len(tr.get('visits', [])) + 1}; files in {out_dir})" if tr.get("visits") else f" (files in {out_dir})"))
+    if not args.yes:
+        ok = input("Is this your own network, or has its owner said you can check it? (yes/no) " if easy else
+                   "Has the network owner given you permission to scan this network? (yes/no) ").strip().lower()
+        if ok not in ("y", "yes"):
+            sys.exit("Stopping: only scan networks you have permission to scan.")
+
+    try:
+        data = collect_scan(args, tr)
+    except ValueError as ex:
+        sys.exit(str(ex))
+    if args.recheck_months:
+        data["recheck_months"] = args.recheck_months
+    devices, gw, me, wps = data["devices"], data["gateway"], data["my_ip"], data["wps"]
     if not args.no_interview:
         label_devices([d for d in devices if not d.get("user_label")], gw, me)
         if not router_brand(data)[0]:
@@ -4789,9 +4875,7 @@ def main():
         data["answers"] = interview(tr.get("answers"), skip=("wps_off",) if wps else ())
     elif tr.get("answers"):
         data["answers"] = dict(tr["answers"])  # no interview this time: carry last visit's answers forward
-    if wps:
-        data["answers"]["wps_off"] = not wps["on"]
-    latest, _ = write_outputs(data, out_dir, compare_path=args.compare, no_compare=args.no_compare, mode="scan", home=home)
+    latest, _ = finish_scan(data, out_dir, home, compare_path=args.compare, no_compare=args.no_compare)
     if args.open:
         import webbrowser
         for page in (latest, os.path.join(out_dir, "fridge-sheet.html")):
@@ -4804,15 +4888,21 @@ def _make_private(root):
     """Restrict a household folder (and index) to this user: dirs 0700, files 0600. No-op where unsupported."""
     if os.name == "nt" or not root or not os.path.isdir(root):
         return
+    if os.path.islink(root):
+        return
     try:
         os.chmod(root, 0o700)
         for dirpath, dirnames, filenames in os.walk(root):
+            # Never follow links: chmod on a link would change whatever it points to, outside this folder.
+            dirnames[:] = [d for d in dirnames if not os.path.islink(os.path.join(dirpath, d))]
             for d in dirnames:
                 try:
                     os.chmod(os.path.join(dirpath, d), 0o700)
                 except OSError:
                     pass
             for f in filenames:
+                if os.path.islink(os.path.join(dirpath, f)):
+                    continue
                 try:
                     os.chmod(os.path.join(dirpath, f), 0o600)
                 except OSError:
@@ -4821,9 +4911,16 @@ def _make_private(root):
         pass
 
 
+def gui_cli():
+    """Entry point for the installed 'homenet-gui' command: same as 'homenet --gui'."""
+    if "--gui" not in sys.argv[1:]:
+        sys.argv.insert(1, "--gui")
+    cli()
+
+
 def cli():
     """Entry point for the installed 'homenet' command (and for running this file directly)."""
-    _easy = len(sys.argv) == 1
+    _easy = sys.argv[1:] in ([], ["--text"])
     if os.name != "nt":
         os.umask(0o077)  # new reports, scan data and caches are private to this user
     try:
