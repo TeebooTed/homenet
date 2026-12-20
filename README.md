@@ -23,7 +23,7 @@ A friendly, permission-based home network audit with a focus on smart devices. R
 - **progress since the last check** (score change, what's fixed, new devices), and a calendar reminder for the next check-up
 - what's already good
 
-Open `sample-report.html` to see an example: a made-up family on their second visit, with the history, the home map, the network diagram, the router guide, and the Wi-Fi, IPv6 and DNS sections. `sample-fridge-sheet.html` is its one-page printout. All the data is made up.
+Open `sample-report.html` to see an example: a made-up family on their second visit, with the history, the home map, the network diagram, the router guide, and the Wi-Fi, IPv6 and DNS sections. `sample-fridge-sheet.html` is its one-page printout, `sample-fix-guides.html` its fix guides, and `sample-share-report.html` the copy made for sending to family. All the data is made up.
 
 ## Install (Mac and Linux)
 
@@ -52,7 +52,7 @@ Windows: use the `.exe` (see **Giving it to a friend** below), or run the file d
 
 1. Python 3 comes with Apple's Command Line Tools. Check with `python3 --version`; if macOS offers to install the tools, accept, or run `xcode-select --install`.
 2. Get the code: `git clone https://github.com/TeebooTed/homenet.git && cd homenet` (private repo, so git must be signed in to an account with access), or copy this folder over.
-3. `sh install.sh --yes`, then open a new Terminal window and run `homenet --version` (it should print `homenet 3.2.1`), then `homenet-gui` to open the browser window. If `homenet` isn't found, run `~/.local/bin/homenet --version`.
+3. `sh install.sh --yes`, then open a new Terminal window and run `homenet --version` (it should print `homenet 3.3`), then `homenet-gui` to open the browser window. If `homenet` isn't found, run `~/.local/bin/homenet --version`.
 4. The first scan may ask to let Terminal (or your terminal app) find devices on the **Local Network**: click **Allow**. Nearby Wi-Fi names need Location Services permission for the terminal app; without it macOS hides them and the lookalike-network check sees less.
 5. No administrator rights or `sudo` are needed.
 
@@ -61,7 +61,7 @@ Windows: use the `.exe` (see **Giving it to a friend** below), or run the file d
 1. `python3 --version` should be 3.8 or newer (install with `sudo apt install python3` if missing).
 2. Optional, so the check-up sees more: `sudo apt install iproute2 iputils-ping net-tools network-manager iw`. `ip` and `ping` find devices, `arp` (from `net-tools`) or `ip neigh` supplies MAC addresses, `nmcli` gives Wi-Fi details and nearby networks, and `iw` gives signal strength and WPS.
 3. `git clone https://github.com/TeebooTed/homenet.git && cd homenet`, then `sh install.sh --yes`.
-4. Open a new terminal and run `homenet --version` (it should print `homenet 3.2.1`), then `homenet-gui` to open the browser window, or `homenet --household "Home"` in the terminal.
+4. Open a new terminal and run `homenet --version` (it should print `homenet 3.3`), then `homenet-gui` to open the browser window, or `homenet --household "Home"` in the terminal.
 5. No `sudo` is needed to run Homenet.
 
 ## The window (easiest)
@@ -75,14 +75,49 @@ With no options, it opens a window in the web browser. Without installing, run `
 - **Households:** every home you've checked, with its grade, what's still open, and when the next check-up is due (marked *due soon* or *overdue*).
 - **New check-up:** the home's name, your name, how many floors it has, which internet checks to run, and a box to confirm you have permission. The scan's progress shows while it runs.
 - **Seven short steps afterwards:**
-  1. Name devices it couldn't identify.
+  1. Name devices it couldn't identify. **Find it** helps with the ones nobody recognises (see below).
   2. Give the router's brand, if it couldn't tell.
   3. Run the guest Wi-Fi test. Switch Wi-Fi networks and the page keeps working.
   4. Walk around: type a room, tap where it is on the floor plan, then press **Measure here**.
   5. Say which room each device is in.
   6. Answer the yes / no / not sure questions, with last visit's answers filled in.
   7. Check the summary and press **Create the report**.
-- **To-do list for each home:** grouped by urgency. **Mark done**, **Leave as is** (with a reason), **Reopen** or **Add note**; the report and fridge sheet update straight away. It also has buttons for the full report, the fridge sheet and the calendar reminder, **Rooms & map** to measure more rooms later, and **Check again** for the next visit.
+- **To-do list for each home:** grouped by urgency. **Mark done**, **Leave as is** (with a reason), **Reopen** or **Add note**; the report and fridge sheet update straight away. Items that have a fix guide link to it. It also has buttons for the full report, the fridge sheet, **Fix guides**, **Share…**, the calendar reminder, **Rooms & map** to measure more rooms later, and **Check again** for the next visit. **Devices not identified yet** lists what still has no name, each with **Find it**.
+
+### Find this device
+
+For a device nobody recognises. Press **Find it** and the window checks every second or two whether the device still answers on the network (a ping and a knock on a few ports; nothing is logged into or changed). Then unplug things, or switch them off, one at a time: when the status changes to **Not answering** (about 5 seconds later), the last thing you unplugged is the one. Plug it back in, give it a name and a room, and press **Save**: the report, map and to-do list update. Phones and laptops usually stop answering when their Wi-Fi is turned off.
+
+It only watches devices the scan found on this network, and stops on its own when the pop-up closes, after 20 minutes, or if the window stops asking. It doesn't use Wi-Fi signal strength to locate things or sense anything through walls.
+
+### Fix guides
+
+`fix-guides.html` in each household folder has short, plain-language walkthroughs with pictures for the five most common fixes:
+
+1. Change the router's admin password
+2. Update the router's software
+3. Put gadgets on a guest Wi-Fi
+4. Lock down the cameras
+5. Turn on two-step sign-in
+
+They're written for the family to follow between visits. Guides that match items on this household's to-do list come first and say which item they fix. Where Homenet knows the router brand, the steps use its menu names, and the camera and gadget guides list this home's devices by name. The report's to-do items and the fridge sheet point to the right guide.
+
+### Sharing the report with family
+
+`share-report.html` is a copy of the report that's safe to send: a single file that opens in any browser, with the fix guides added at the end. Left out of it:
+
+- device hardware (MAC) addresses
+- the home's public internet address
+- its IPv6 addresses
+- neighbours' Wi-Fi names (lookalikes of this home's name stay in, since they're a finding)
+
+In the window, **Share…** offers three buttons:
+
+- **Download a copy to send:** saves the file as "Homenet report - *name*.html".
+- **Save as PDF:** opens the print window. Choose *Save as PDF* (or *Microsoft Print to PDF*).
+- **Preview.**
+
+The full report, the data files and the tracker stay in the household folder and aren't sent anywhere.
 
 The window only works on this computer. The program serves it at `127.0.0.1`, so other devices can't reach it, and every request has to carry a random key that's in the link it opens. Keep the terminal window open while you use it; the **Close** button (or Ctrl+C) stops it. If the browser doesn't open, copy the link printed in the terminal.
 
@@ -148,13 +183,15 @@ Each scan writes into the household's folder:
   aunt-jo/
     latest-report.html             the current report: give this to them
     fridge-sheet.html              one printable page: the top three things to do
+    fix-guides.html                step-by-step guides with pictures for the common fixes
+    share-report.html              a copy to send to family, private details left out
     next-checkup.ics               calendar reminder for the next check-up (opens in any calendar app)
     tracker.json                   the to-do list and its history
     network-report-aunt-jo-<date>.html   snapshot of each visit's report
     network-data-aunt-jo-<date>.json     raw scan data
 ```
 
-Keep these folders private: they list each home's devices and weaknesses. Give each family only their own report.
+Keep these folders private: they list each home's devices and weaknesses. Give each family only their own report; `share-report.html` is the one made for sending.
 
 ## Keeping track across visits
 
@@ -359,6 +396,14 @@ That needs Node.js and installs the pinned Tailwind version from `gui/package.js
 - Windows command output is read in English; on Windows set to another language, some Wi-Fi details may show as unknown.
 - If you hand out the Python files instead of the `.pyz`, send `homenet.py` and `homenet_gui.py` together; without `homenet_gui.py` it falls back to asking in the terminal.
 - Results land in the friend's own `homenet-checkups` folder. Ask them to send you `latest-report.html` (or the whole household folder) if they want your help.
+
+## Changes in 3.3 (find, fix guides, sharing)
+
+- **Find this device:** a live "is it still answering?" watcher for devices nobody can identify. Unplug things one at a time, and when it stops answering you've found it; name it and put it in a room in the same pop-up. It's in the window, both in the first step after a scan and on each household's page.
+- **Fix guides:** `fix-guides.html`, with illustrated step-by-step guides for the top five fixes, tailored to the household (its router brand, its cameras, the gadgets to move to a guest network). They're linked from the report, the fridge sheet and the to-do list in the window.
+- **Shareable report:** `share-report.html`, one file without private details, ready to email or save as a PDF. In the window, use **Share…**.
+- **Review fixes:** Find this device now also checks that the chosen address is a private IPv4 address, starts and stops watchers one at a time so only one runs, and stops watching when the window is closed. The shareable report also removes hardware addresses of IPv6 neighbours and of nearby access points, hardware addresses written with dashes or without separators, and IPv6 addresses of every kind (link-local and unique-local too), not only public ones. The download name for the shareable report is reduced to plain ASCII, so quotes or line breaks in a household name can't break the download header, and the original name is kept in an encoded form. The sample report had a broken link (`<a <a href=…`), now fixed.
+- The window shows the version in its header, and a household's score trend notes when today's score differs from the last scan's.
 
 ## Changes in 3.2.1 (fixes to the 3.1 security changes)
 

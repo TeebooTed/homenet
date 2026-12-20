@@ -19,6 +19,7 @@ import re
 import secrets
 import socketserver
 import threading
+import time
 import traceback
 import urllib.parse
 import webbrowser
@@ -27,7 +28,8 @@ import homenet as H
 
 FAVICON_SVG_B64 = "PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAxMDAgMTAwIj48cmVjdCB3aWR0aD0iMTAwIiBoZWlnaHQ9IjEwMCIgcng9IjIyIiBmaWxsPSIjMmY2ZmVkIi8+PHBhdGggZmlsbD0iI2ZmZiIgZD0iTTg0IDE2VjY0TDM2IDE2WiBNMTYgODRWMzZMNjQgODRaIi8+PGxpbmUgeDE9IjM1LjIiIHkxPSI2NC44IiB4Mj0iNjQuOCIgeTI9IjM1LjIiIHN0cm9rZT0iI2ZmZiIgc3Ryb2tlLXdpZHRoPSIyMCIvPjwvc3ZnPg=="  # nDessk square logo
 MAX_BODY = 1 << 20
-SERVED = re.compile(r"^(latest-report\.html|fridge-sheet\.html|next-checkup\.ics|network-report-[\w.-]+\.html)$")
+SERVED = re.compile(r"^(latest-report\.html|fridge-sheet\.html|fix-guides\.html|share-report\.html|next-checkup\.ics|"
+                    r"network-report-[\w.-]+\.html)$")
 
 
 class Job:
@@ -49,6 +51,8 @@ class App:
         self.lock = threading.Lock()
         self.job = None
         self.scan = None  # the check-up in progress: {"data", "tr", "out_dir", "opts"}
+        self.finder = None
+        self.find_lock = threading.Lock()
         H.LOG_LISTENERS.append(self._log)
 
     # ---------------------------------------------------------------- jobs
@@ -113,18 +117,19 @@ class App:
     def household(self, slug):
         f = self.folder(slug)
         tr = H.load_tracker(f)
+        latest = self._latest_data(f, tr)
         items = []
         for it in tr.get("items", {}).values():
             view = {k: it.get(k) for k in ("key", "title", "severity", "status", "detail", "fix", "first_seen",
                                            "fixed_on", "accepted_reason")}
             view["history"] = (it.get("history") or [])[-4:]
+            view["guide"] = H.guide_for(it, latest) if latest else None
             if isinstance(view["fix"], str):
                 view["fix"] = [view["fix"]]
             items.append(view)
         rank = {"critical": 0, "high": 1, "medium": 2, "low": 3}
         items.sort(key=lambda i: (i["status"] not in H.ACTIVE, rank.get(i["severity"], 9), i.get("first_seen") or ""))
         due, why = H.suggested_next_visit(tr)
-        latest = self._latest_data(f, tr)
         devices = []
         if latest:
             names = [v["name"] for v in (tr.get("room_layout") or {}).values()]
@@ -136,8 +141,11 @@ class App:
                 "items": items, "next_due": due.isoformat(), "due_why": why,
                 "house": tr.get("house"), "room_layout": tr.get("room_layout") or {}, "devices": devices,
                 "rooms": (latest or {}).get("rooms") or [], "gateway": (latest or {}).get("gateway"),
+                "unknown": unknown_views(latest["devices"], latest.get("gateway"), latest.get("my_ip")) if latest else [],
                 "files": {k: os.path.exists(os.path.join(f, v)) for k, v in
-                          (("report", "latest-report.html"), ("fridge", "fridge-sheet.html"), ("ics", "next-checkup.ics"))},
+                          (("report", "latest-report.html"), ("fridge", "fridge-sheet.html"), ("ics", "next-checkup.ics"),
+                           ("guides", "fix-guides.html"), ("share", "share-report.html"))},
+                "guide_titles": H.GUIDE_TITLES,
                 "tiers": [{"key": t[0], "name": t[1], "blurb": t[2]} for t in H.TIERS]}
 
     @staticmethod
@@ -229,12 +237,7 @@ class App:
         s = self.need_scan()
         data, tr = s["data"], s["tr"]
         gw, me = data["gateway"], data["my_ip"]
-        unknown = []
-        for d in H.unidentified_devices(data["devices"], gw, me)[:25]:
-            c = H.classify(d)
-            unknown.append({"ip": d["ip"], "category": H.CATS[c["category"]][0], "icon": H.CATS[c["category"]][1],
-                            "hint": ", ".join(str(x) for x in (c["vendor"], c["model"], d.get("hostname"), d.get("mac")) if x)
-                            or "no clues", "label": d.get("user_label") or ""})
+        unknown = unknown_views(data["devices"], gw, me)
         names = [v["name"] for v in (tr.get("room_layout") or {}).values()]
         devices = [self._device_view(d, k, label, guess) for d, k, label, guess in
                    H.placement_list(data["devices"], gw, me, names, tr.get("device_rooms") or {})]
@@ -250,6 +253,64 @@ class App:
                 "questions": [{"key": k, "text": q, "prev": prev.get(k, "unset")} for k, q in H.QUESTIONS],
                 "house": data.get("house") or tr.get("house"), "room_layout": tr.get("room_layout") or {},
                 "visit": len(tr.get("visits") or []) + 1, "guest_test": data.get("guest_test")}
+
+    def find_start(self, body):
+        """Watch one device from the current check-up, or from a household's latest one."""
+        ip, slug = str(body.get("ip") or ""), body.get("slug")
+        if slug:
+            f = self.folder(str(slug))
+            tr = H.load_tracker(f)
+            data = self._latest_data(f, tr) or {}
+        else:
+            data = self.need_scan()["data"]
+        try:
+            addr = H.ipaddress.ip_address(ip)
+        except ValueError:
+            raise ValueError("Pick a device from the check-up.") from None
+        if addr.version != 4 or not addr.is_private or addr.is_loopback:
+            raise ValueError("Pick a device from the check-up.")
+        dev = next((d for d in data.get("devices") or [] if d["ip"] == ip), None)
+        if not dev or ip == data.get("my_ip"):
+            raise ValueError("Pick a device from the check-up.")
+        if slug and dev.get("mac") and not H.mac_is_randomized(dev["mac"]):
+            now = {m: i for i, m in H.arp_table().items()}.get(dev["mac"])  # it may have a new address since that visit
+            if now and H.ipaddress.ip_address(now) in H.ipaddress.ip_network(data["network"]):
+                dev = dict(dev, ip=now)
+        c = H.classify(dev)
+        label = dev.get("user_label") or c.get("name") or H.make_model(c) or H.CATS[c["category"]][0]
+        ports = []
+        for p in list(dev.get("ports") or [])[:4]:
+            try:
+                p = int(p.get("port") if isinstance(p, dict) else p)
+            except (TypeError, ValueError):
+                continue
+            if 0 < p < 65536:
+                ports.append(p)
+        with self.find_lock:
+            if self.finder:
+                self.finder.stop()
+            self.finder = Finder(dict(dev, ports=ports), label)
+            return self.finder.view()
+
+    def find_view(self):
+        if not self.finder:
+            return {"state": "stopped", "running": False}
+        return self.finder.view()
+
+    def find_stop(self):
+        with self.find_lock:
+            if self.finder:
+                self.finder.stop()
+        return {"ok": True}
+
+    def save_device(self, slug, body):
+        f = self.folder(slug)
+        label = str(body.get("label") or "").strip()[:60]
+        room = str(body.get("room") or "").strip()[:40]
+        if not label and not room:
+            raise ValueError("Type what it is, or which room it's in.")
+        H.update_device(f, str(body.get("ip") or ""), label, room, self.home)
+        return self.household(slug)
 
     def need_scan(self):
         if not self.scan:
@@ -325,6 +386,69 @@ class App:
                              "offline": bool(self.defaults.get("offline"))},
                 "job": self.job.view() if self.job else None, "scan_ready": bool(self.scan),
                 "max_floors": H.MAX_FLOORS, "system": H.SYSTEM}
+
+
+def download_name(household):
+    """Content-Disposition value for the shareable report. The household name is reduced to plain ASCII
+    letters, digits, spaces, dots, dashes and underscores, so quotes, CR/LF or other characters can't break out
+    of the header; the original name is offered separately, UTF-8 encoded (RFC 5987)."""
+    raw = str(household or "").strip()
+    ascii_name = re.sub(r"[^A-Za-z0-9 ._-]", "", raw.encode("ascii", "ignore").decode("ascii")).strip(" .")[:60]
+    base = "Homenet report - " + (ascii_name or "home")
+    full = "Homenet report - " + (re.sub(r'[\\/:*?"<>|\x00-\x1f\x7f]', "", raw)[:60].strip(" .") or "home")
+    return ('attachment; filename="' + base + '.html"; filename*=UTF-8' + "''" + urllib.parse.quote(full, safe="") + '.html')
+
+
+def unknown_views(devices, gw, me):
+    out = []
+    for d in H.unidentified_devices(devices, gw, me)[:25]:
+        c = H.classify(d)
+        out.append({"ip": d["ip"], "key": H.place_key(d), "category": H.CATS[c["category"]][0], "icon": H.CATS[c["category"]][1],
+                    "hint": ", ".join(str(x) for x in (c["vendor"], c["model"], d.get("hostname"), d.get("mac")) if x)
+                    or "no clues", "label": d.get("user_label") or ""})
+    return out
+
+
+class Finder:
+    """'Find this device': checks one device every 1.5 s while the household switches things off one at a time.
+    It only knocks on the one device that was picked from the scan; it stops when the page stops asking."""
+    EVERY, MISSES, IDLE, LONGEST = 1.5, 3, 20, 20 * 60
+
+    def __init__(self, dev, label):
+        self.ip, self.label = dev["ip"], label
+        self.ports = list(dev.get("ports") or [])
+        self.t0 = time.time()
+        self.polled = self.t0
+        self.checks, self.events = [], []
+        self.state, self.since, self.misses = "checking", self.t0, 0
+        self.stop_flag = threading.Event()
+        threading.Thread(target=self.run, daemon=True).start()
+
+    def run(self):
+        while not self.stop_flag.is_set():
+            start = time.time()
+            if start - self.polled > self.IDLE or start - self.t0 > self.LONGEST:
+                break
+            ok = H.answers_now(self.ip, self.ports)
+            now = time.time()
+            self.checks = (self.checks + [ok])[-60:]
+            self.misses = 0 if ok else self.misses + 1
+            new = "online" if ok else "offline" if self.misses >= self.MISSES else self.state
+            if new != self.state:
+                if self.state != "checking":  # the first answer isn't news; every change after it is
+                    self.events.append({"at": round(now - self.t0), "state": new})
+                self.state, self.since = new, now
+            self.stop_flag.wait(max(0.0, self.EVERY - (time.time() - start)))
+        self.stop_flag.set()
+
+    def view(self):
+        self.polled = time.time()
+        return {"ip": self.ip, "label": self.label, "state": self.state, "for": round(time.time() - self.since),
+                "elapsed": round(time.time() - self.t0), "checks": self.checks, "events": self.events[-12:],
+                "running": not self.stop_flag.is_set()}
+
+    def stop(self):
+        self.stop_flag.set()
 
 
 class Opts:
@@ -420,6 +544,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 job = self.app.job
                 since = int((q.get("since") or ["0"])[0] or 0)
                 return self._send(200, job.view(since) if job else {"state": "idle"})
+            if url.path == "/api/find":
+                return self._send(200, self.app.find_view())
             if url.path == "/api/review":
                 return self._send(200, self.app.review())
             m = re.match(r"^/api/household/([\w.-]+)$", url.path)
@@ -431,6 +557,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 if os.path.exists(path):
                     with open(path, "rb") as fh:
                         body = fh.read()
+                    if m.group(2) == "share-report.html" and (q.get("download") or [""])[0] == "1":
+                        return self._send(200, body, "text/html; charset=utf-8",
+                                          {"Content-Disposition": download_name(
+                                              H.load_tracker(os.path.dirname(path)).get("household"))})
                     if path.endswith(".ics"):
                         return self._send(200, body, "text/calendar; charset=utf-8",
                                           {"Content-Disposition": "attachment; filename=next-checkup.ics"})
@@ -471,16 +601,23 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return self._send(200, a.measure(body))
             if url.path == "/api/finish":
                 return self._send(200, a.finish(body))
+            if url.path == "/api/find/start":
+                return self._send(200, a.find_start(body))
+            if url.path == "/api/find/stop":
+                return self._send(200, a.find_stop())
             if url.path == "/api/cancel":
                 a.scan = None
                 return self._send(200, {"ok": True})
-            m = re.match(r"^/api/household/([\w.-]+)/(track|rooms)$", url.path)
+            m = re.match(r"^/api/household/([\w.-]+)/(track|rooms|device)$", url.path)
+            if m and m.group(2) == "device":
+                return self._send(200, a.save_device(m.group(1), body))
             if m and m.group(2) == "track":
                 return self._send(200, a.track(m.group(1), str(body.get("key")), str(body.get("action")), body.get("note")))
             if m:
                 return self._send(200, a.save_rooms(m.group(1), body))
             if url.path == "/api/quit":
                 self._send(200, {"ok": True})
+                self.app.find_stop()  # stop watching a device when the window closes
                 threading.Thread(target=self.server.shutdown, daemon=True).start()
                 return None
             return self._send(404, {"error": "not found"})
@@ -531,7 +668,7 @@ PAGE_HTML = "".join([
     '<title>Homenet</title>\n'
     '<link rel="icon" type="image/svg+xml" href="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAxMDAgMTAwIj48cmVjdCB3aWR0aD0iMTAwIiBoZWlnaHQ9IjEwMCIgcng9IjIyIiBmaWxsPSIjMmY2ZmVkIi8+PHBhdGggZmlsbD0iI2ZmZiIgZD0iTTg0IDE2VjY0TDM2IDE2WiBNMTYgODRWMzZMNjQgODRaIi8+PGxpbmUgeDE9IjM1LjIiIHkxPSI2NC44IiB4Mj0iNjQuOCIgeTI9IjM1LjIiIHN0cm9rZT0iI2ZmZiIgc3Ryb2tlLXdpZHRoPSIyMCIvPjwvc3ZnPg==">\n'
     '<style>/*! tailwindcss v4.3.5 | MIT License | https://tailwindcss.com */\n'
-    '@layer properties{@supports (((-webkit-hyphens:none)) and (not (margin-trim:block))) or ((-moz-orient:inline) and (not (color:rgb(from red r g b)))){*,:before,:after,::backdrop{--tw-space-y-reverse:0;--tw-divide-y-reverse:0;--tw-border-style:solid;--tw-leading:initial;--tw-font-weight:initial;--tw-tracking:initial;--tw-ordinal:initial;--tw-slashed-zero:initial;--tw-numeric-figure:initial;--tw-numeric-spacing:initial;--tw-numeric-fraction:initial;--tw-shadow:0 0 #0000;--tw-shadow-color:initial;--tw-shadow-alpha:100%;--tw-inset-shadow:0 0 #0000;--tw-inset-shadow-color:initial;--tw-inset-shadow-alpha:100%;--tw-ring-color:initial;--tw-ring-shadow:0 0 #0000;--tw-inset-ring-color:initial;--tw-inset-ring-shadow:0 0 #0000;--tw-ring-inset:initial;--tw-ring-offset-width:0px;--tw-ring-offset-color:#fff;--tw-ring-offset-shadow:0 0 #0000;--tw-backdrop-blur:initial;--tw-backdrop-brightness:initial;--tw-backdrop-contrast:initial;--tw-backdrop-grayscale:initial;--tw-backdrop-hue-rotate:initial;--tw-backdrop-invert:initial;--tw-backdrop-opacity:initial;--tw-backdrop-saturate:initial;--tw-backdrop-sepia:initial;--tw-outline-style:solid}}}@layer theme{:root,:host{--font-sans:-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", "Noto Sans", Arial, sans-serif, "Apple Color Emoji", "Segoe UI Emoji", "Segoe UI Symbol", "Noto Color Emoji";--font-mono:ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;--color-red-50:oklch(97.1% .013 17.38);--color-red-200:oklch(88.5% .062 18.334);--color-red-900:oklch(39.6% .141 25.723);--color-orange-50:oklch(98% .016 73.684);--color-orange-200:oklch(90.1% .076 70.697);--color-amber-50:oklch(98.7% .022 95.277);--color-amber-200:oklch(92.4% .12 95.746);--color-amber-800:oklch(47.3% .137 46.201);--color-amber-900:oklch(41.4% .112 45.904);--color-lime-50:oklch(98.6% .031 120.757);--color-lime-200:oklch(93.8% .127 124.321);--color-lime-800:oklch(45.3% .124 130.933);--color-emerald-50:oklch(97.9% .021 166.113);--color-emerald-200:oklch(90.5% .093 164.15);--color-emerald-800:oklch(43.2% .095 166.913);--color-emerald-900:oklch(37.8% .077 168.94);--color-blue-50:oklch(97% .014 254.604);--color-blue-200:oklch(88.2% .059 254.128);--color-slate-50:oklch(98.4% .003 247.858);--color-slate-100:oklch(96.8% .007 247.896);--color-slate-200:oklch(92.9% .013 255.508);--color-slate-300:oklch(86.9% .022 252.894);--color-slate-400:oklch(70.4% .04 256.788);--color-slate-500:oklch(55.4% .046 257.417);--color-slate-600:oklch(44.6% .043 257.281);--color-slate-700:oklch(37.2% .044 257.287);--color-slate-800:oklch(27.9% .041 260.031);--color-slate-900:oklch(20.8% .042 265.755);--color-white:#fff;--spacing:.25rem;--container-xs:20rem;--container-sm:24rem;--container-lg:32rem;--container-xl:36rem;--container-2xl:42rem;--container-5xl:64rem;--text-xs:.75rem;--text-xs--line-height:calc(1 / .75);--text-sm:.875rem;--text-sm--line-height:calc(1.25 / .875);--text-base:1rem;--text-base--line-height:calc(1.5 / 1);--text-lg:1.125rem;--text-lg--line-height:calc(1.75 / 1.125);--text-xl:1.25rem;--text-xl--line-height:calc(1.75 / 1.25);--text-2xl:1.5rem;--text-2xl--line-height:calc(2 / 1.5);--text-3xl:1.875rem;--text-3xl--line-height:calc(2.25 / 1.875);--text-4xl:2.25rem;--text-4xl--line-height:calc(2.5 / 2.25);--font-weight-normal:400;--font-weight-medium:500;--font-weight-semibold:600;--font-weight-bold:700;--tracking-tight:-.025em;--tracking-wide:.025em;--leading-tight:1.25;--leading-relaxed:1.625;--radius-md:.375rem;--radius-lg:.5rem;--radius-xl:.75rem;--radius-2xl:1rem;--animate-spin:spin 1s linear infinite;--default-font-family:var(--font-sans);--default-mono-font-family:var(--font-mono);--color-brand-50:#eef4fc;--color-brand-100:#d9e6f8;--color-brand-600:#2a64b8;--color-brand-700:#22528f;--color-critical:#c0262d;--color-high:#c2410c;--color-medium:#a16207;--color-low:#3a7bd5;--color-grade-a:#1f8a4c;--color-grade-b:#4c9a2a;--color-grade-c:#c9a400;--color-grade-d:#e07b00;--color-grade-f:#c0262d}}@layer base{*,:after,:before,::backdrop{box-sizing:border-box;border:0 solid;margin:0;padding:0}::file-selector-button{box-sizing:border-box;border:0 solid;margin:0;padding:0}html,:host{-webkit-text-size-adjust:100%;tab-size:4;line-height:1.5;font-family:var(--default-font-family,-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", "Noto Sans", Arial, sans-serif, "Apple Color Emoji", "Segoe UI Emoji", "Segoe UI Symbol", "Noto Color Emoji");font-feature-settings:var(--default-font-feature-settings,normal);font-variation-settings:var(--default-font-variation-settings,normal);-webkit-tap-highlight-color:transparent}hr{height:0;color:inherit;border-top-width:1px}abbr:where([title]){-webkit-text-decoration:underline dotted;text-decoration:underline dotted}h1,h2,h3,h4,h5,h6{font-size:inherit;font-weight:inherit}a{color:inherit;-webkit-text-decoration:inherit;-webkit-text-decoration:inherit;-webkit-text-decoration:inherit;text-decoration:inherit}b,strong{font-weight:bolder}code,kbd,samp,pre{font-family:var(--default-mono-font-family,ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace);font-feature-settings:var(--default-mono-font-feature-settings,normal);font-variation-settings:var(--default-mono-font-variation-settings,normal);font-size:1em}small{font-size:80%}sub,sup{vertical-align:baseline;font-size:75%;line-height:0;position:relative}sub{bottom:-.25em}sup{top:-.5em}table{text-indent:0;border-color:inherit;border-collapse:collapse}:-moz-focusring:where(:not(iframe)){outline:auto}progress{vertical-align:baseline}summary{display:list-item}ol,ul,menu{list-style:none}img,svg,video,canvas,audio,iframe,embed,object{vertical-align:middle;display:block}img,video{max-width:100%;height:auto}button,input,select,optgroup,textarea{font:inherit;font-feature-settings:inherit;font-variation-settings:inherit;letter-spacing:inherit;color:inherit;opacity:1;background-color:#0000;border-radius:0}::file-selector-button{font:inherit;font-feature-settings:inherit;font-variation-settings:inherit;letter-spacing:inherit;color:inherit;opacity:1;background-color:#0000;border-radius:0}:where(select:is([multiple],[size])) optgroup{font-weight:bolder}:where(select:is([multiple],[size])) optgroup option{padding-inline-start:20px}::file-selector-button{margin-inline-end:4px}::placeholder{opacity:1}@supports (not ((-webkit-appearance:-apple-pay-button))) or (contain-intrinsic-size:1px){::placeholder{color:currentColor}@supports (color:color-mix(in lab, red, red)){::placeholder{color:color-mix(in oklab, currentcolor 50%, transparent)}}}textarea{resize:vertical}::-webkit-search-decoration{-webkit-appearance:none}::-webkit-date-and-time-value{min-height:1lh;text-align:inherit}::-webkit-datetime-edit{display:inline-flex}::-webkit-datetime-edit-fields-wrapper{padding:0}::-webkit-datetime-edit{padding-block:0}::-webkit-datetime-edit-year-field{padding-block:0}::-webkit-datetime-edit-month-field{padding-block:0}::-webkit-datetime-edit-day-field{padding-block:0}::-webkit-datetime-edit-hour-field{padding-block:0}::-webkit-datetime-edit-minute-field{padding-block:0}::-webkit-datetime-edit-second-field{padding-block:0}::-webkit-datetime-edit-millisecond-field{padding-block:0}::-webkit-datetime-edit-meridiem-field{padding-block:0}::-webkit-calendar-picker-indicator{line-height:1}:-moz-ui-invalid{box-shadow:none}button,input:where([type=button],[type=reset],[type=submit]){appearance:button}::file-selector-button{appearance:button}::-webkit-inner-spin-button{height:auto}::-webkit-outer-spin-button{height:auto}[hidden]:where(:not([hidden=until-found])){display:none!important}button:not(:disabled),[role=button],summary{cursor:pointer}}@layer components;@layer utilities{.pointer-events-auto{pointer-events:auto}.pointer-events-none{pointer-events:none}.absolute{position:absolute}.fixed{position:fixed}.relative{position:relative}.sticky{position:sticky}.inset-x-0{inset-inline:0}.top-0{top:0}.-right-6{right:calc(var(--spacing) * -6)}.-bottom-8{bottom:calc(var(--spacing) * -8)}.bottom-6{bottom:calc(var(--spacing) * 6)}.z-20{z-index:20}.z-30{z-index:30}.mx-auto{margin-inline:auto}.mt-0\\.5{margin-top:calc(var(--spacing) * .5)}.mt-1{margin-top:var(--spacing)}.mt-1\\.5{margin-top:calc(var(--spacing) * 1.5)}.mt-2{margin-top:calc(var(--spacing) * 2)}.mt-3{margin-top:calc(var(--spacing) * 3)}.mt-4{margin-top:calc(var(--spacing) * 4)}.mt-5{margin-top:calc(var(--spacing) * 5)}.mt-6{margin-top:calc(var(--spacing) * 6)}.mt-8{margin-top:calc(var(--spacing) * 8)}.mt-10{margin-top:calc(var(--spacing) * 10)}.mt-auto{margin-top:auto}.mb-1\\.5{margin-bottom:calc(var(--spacing) * 1.5)}.mb-6{margin-bottom:calc(var(--spacing) * 6)}.line-clamp-3{-webkit-line-clamp:3;-webkit-box-orient:vertical;display:-webkit-box;overflow:hidden}.block{display:block}.flex{display:flex}.grid{display:grid}.hidden{display:none}.inline-flex{display:inline-flex}.size-2\\.5{width:calc(var(--spacing) * 2.5);height:calc(var(--spacing) * 2.5)}.size-4{width:calc(var(--spacing) * 4);height:calc(var(--spacing) * 4)}.size-5{width:calc(var(--spacing) * 5);height:calc(var(--spacing) * 5)}.size-6{width:calc(var(--spacing) * 6);height:calc(var(--spacing) * 6)}.size-9{width:calc(var(--spacing) * 9);height:calc(var(--spacing) * 9)}.size-12{width:calc(var(--spacing) * 12);height:calc(var(--spacing) * 12)}.size-20{width:calc(var(--spacing) * 20);height:calc(var(--spacing) * 20)}.h-12{height:calc(var(--spacing) * 12)}.h-56{height:calc(var(--spacing) * 56)}.h-\\[80vh\\]{height:80vh}.max-h-60{max-height:calc(var(--spacing) * 60)}.max-h-72{max-height:calc(var(--spacing) * 72)}.min-h-screen{min-height:100vh}.w-36{width:calc(var(--spacing) * 36)}.w-full{width:100%}.max-w-2xl{max-width:var(--container-2xl)}.max-w-5xl{max-width:var(--container-5xl)}.max-w-lg{max-width:var(--container-lg)}.max-w-sm{max-width:var(--container-sm)}.max-w-xl{max-width:var(--container-xl)}.max-w-xs{max-width:var(--container-xs)}.min-w-0{min-width:0}.flex-1{flex:1}.flex-none{flex:none}.animate-spin{animation:var(--animate-spin)}.list-decimal{list-style-type:decimal}.list-disc{list-style-type:disc}.grid-cols-3{grid-template-columns:repeat(3,minmax(0,1fr))}.flex-col{flex-direction:column}.flex-wrap{flex-wrap:wrap}.place-items-center{place-items:center}.items-baseline{align-items:baseline}.items-center{align-items:center}.items-start{align-items:flex-start}.justify-between{justify-content:space-between}.justify-center{justify-content:center}.gap-1{gap:var(--spacing)}.gap-2{gap:calc(var(--spacing) * 2)}.gap-3{gap:calc(var(--spacing) * 3)}.gap-4{gap:calc(var(--spacing) * 4)}.gap-5{gap:calc(var(--spacing) * 5)}.gap-6{gap:calc(var(--spacing) * 6)}:where(.space-y-0\\.5>:not(:last-child)){--tw-space-y-reverse:0;margin-block-start:calc(calc(var(--spacing) * .5) * var(--tw-space-y-reverse));margin-block-end:calc(calc(var(--spacing) * .5) * calc(1 - var(--tw-space-y-reverse)))}:where(.space-y-1>:not(:last-child)){--tw-space-y-reverse:0;margin-block-start:calc(var(--spacing) * var(--tw-space-y-reverse));margin-block-end:calc(var(--spacing) * calc(1 - var(--tw-space-y-reverse)))}:where(.space-y-1\\.5>:not(:last-child)){--tw-space-y-reverse:0;margin-block-start:calc(calc(var(--spacing) * 1.5) * var(--tw-space-y-reverse));margin-block-end:calc(calc(var(--spacing) * 1.5) * calc(1 - var(--tw-space-y-reverse)))}:where(.space-y-2>:not(:last-child)){--tw-space-y-reverse:0;margin-block-start:calc(calc(var(--spacing) * 2) * var(--tw-space-y-reverse));margin-block-end:calc(calc(var(--spacing) * 2) * calc(1 - var(--tw-space-y-reverse)))}:where(.space-y-3>:not(:last-child)){--tw-space-y-reverse:0;margin-block-start:calc(calc(var(--spacing) * 3) * var(--tw-space-y-reverse));margin-block-end:calc(calc(var(--spacing) * 3) * calc(1 - var(--tw-space-y-reverse)))}:where(.space-y-4>:not(:last-child)){--tw-space-y-reverse:0;margin-block-start:calc(calc(var(--spacing) * 4) * var(--tw-space-y-reverse));margin-block-end:calc(calc(var(--spacing) * 4) * calc(1 - var(--tw-space-y-reverse)))}:where(.space-y-6>:not(:last-child)){--tw-space-y-reverse:0;margin-block-start:calc(calc(var(--spacing) * 6) * var(--tw-space-y-reverse));margin-block-end:calc(calc(var(--spacing) * 6) * calc(1 - var(--tw-space-y-reverse)))}.gap-x-3{column-gap:calc(var(--spacing) * 3)}.gap-x-4{column-gap:calc(var(--spacing) * 4)}.gap-y-1{row-gap:var(--spacing)}.gap-y-2{row-gap:calc(var(--spacing) * 2)}:where(.divide-y>:not(:last-child)){--tw-divide-y-reverse:0;border-bottom-style:var(--tw-border-style);border-top-style:var(--tw-border-style);border-top-width:calc(1px * var(--tw-divide-y-reverse));border-bottom-width:calc(1px * calc(1 - var(--tw-divide-y-reverse)))}:where(.divide-slate-100>:not(:last-child)){border-color:var(--color-slate-100)}.truncate{text-overflow:ellipsis;white-space:nowrap;overflow:hidden}.overflow-auto{overflow:auto}.overflow-hidden{overflow:hidden}.rounded{border-radius:.25rem}.rounded-2xl{border-radius:var(--radius-2xl)}.rounded-full{border-radius:2147483647px}.rounded-lg{border-radius:var(--radius-lg)}.rounded-md{border-radius:var(--radius-md)}.rounded-xl{border-radius:var(--radius-xl)}.border{border-style:var(--tw-border-style);border-width:1px}.border-0{border-style:var(--tw-border-style);border-width:0}.border-b{border-bottom-style:var(--tw-border-style);border-bottom-width:1px}.border-l-4{border-left-style:var(--tw-border-style);border-left-width:4px}.border-dashed{--tw-border-style:dashed;border-style:dashed}.border-critical{border-color:var(--color-critical)}.border-high{border-color:var(--color-high)}.border-low{border-color:var(--color-low)}.border-medium{border-color:var(--color-medium)}.border-slate-200{border-color:var(--color-slate-200)}.border-slate-300{border-color:var(--color-slate-300)}.bg-amber-50{background-color:var(--color-amber-50)}.bg-blue-50{background-color:var(--color-blue-50)}.bg-brand-50{background-color:var(--color-brand-50)}.bg-brand-600{background-color:var(--color-brand-600)}.bg-critical{background-color:var(--color-critical)}.bg-emerald-50{background-color:var(--color-emerald-50)}.bg-grade-a{background-color:var(--color-grade-a)}.bg-grade-b{background-color:var(--color-grade-b)}.bg-grade-c{background-color:var(--color-grade-c)}.bg-grade-d{background-color:var(--color-grade-d)}.bg-grade-f{background-color:var(--color-grade-f)}.bg-high{background-color:var(--color-high)}.bg-lime-50{background-color:var(--color-lime-50)}.bg-low{background-color:var(--color-low)}.bg-medium{background-color:var(--color-medium)}.bg-orange-50{background-color:var(--color-orange-50)}.bg-red-50{background-color:var(--color-red-50)}.bg-slate-50{background-color:var(--color-slate-50)}.bg-slate-100{background-color:var(--color-slate-100)}.bg-slate-200{background-color:var(--color-slate-200)}.bg-slate-900{background-color:var(--color-slate-900)}.bg-white{background-color:var(--color-white)}.bg-white\\/90{background-color:#ffffffe6}@supports (color:color-mix(in lab, red, red)){.bg-white\\/90{background-color:color-mix(in oklab, var(--color-white) 90%, transparent)}}.p-1{padding:var(--spacing)}.p-3{padding:calc(var(--spacing) * 3)}.p-4{padding:calc(var(--spacing) * 4)}.p-5{padding:calc(var(--spacing) * 5)}.p-6{padding:calc(var(--spacing) * 6)}.px-1{padding-inline:var(--spacing)}.px-2{padding-inline:calc(var(--spacing) * 2)}.px-2\\.5{padding-inline:calc(var(--spacing) * 2.5)}.px-3{padding-inline:calc(var(--spacing) * 3)}.px-4{padding-inline:calc(var(--spacing) * 4)}.px-5{padding-inline:calc(var(--spacing) * 5)}.py-0\\.5{padding-block:calc(var(--spacing) * .5)}.py-1{padding-block:var(--spacing)}.py-1\\.5{padding-block:calc(var(--spacing) * 1.5)}.py-2{padding-block:calc(var(--spacing) * 2)}.py-2\\.5{padding-block:calc(var(--spacing) * 2.5)}.py-3{padding-block:calc(var(--spacing) * 3)}.py-4{padding-block:calc(var(--spacing) * 4)}.py-8{padding-block:calc(var(--spacing) * 8)}.pt-2{padding-top:calc(var(--spacing) * 2)}.pl-5{padding-left:calc(var(--spacing) * 5)}.text-center{text-align:center}.text-left{text-align:left}.text-right{text-align:right}.font-mono{font-family:var(--font-mono)}.text-2xl{font-size:var(--text-2xl);line-height:var(--tw-leading,var(--text-2xl--line-height))}.text-4xl{font-size:var(--text-4xl);line-height:var(--tw-leading,var(--text-4xl--line-height))}.text-base{font-size:var(--text-base);line-height:var(--tw-leading,var(--text-base--line-height))}.text-lg{font-size:var(--text-lg);line-height:var(--tw-leading,var(--text-lg--line-height))}.text-sm{font-size:var(--text-sm);line-height:var(--tw-leading,var(--text-sm--line-height))}.text-xl{font-size:var(--text-xl);line-height:var(--tw-leading,var(--text-xl--line-height))}.text-xs{font-size:var(--text-xs);line-height:var(--tw-leading,var(--text-xs--line-height))}.text-\\[11px\\]{font-size:11px}.leading-relaxed{--tw-leading:var(--leading-relaxed);line-height:var(--leading-relaxed)}.leading-tight{--tw-leading:var(--leading-tight);line-height:var(--leading-tight)}.font-bold{--tw-font-weight:var(--font-weight-bold);font-weight:var(--font-weight-bold)}.font-medium{--tw-font-weight:var(--font-weight-medium);font-weight:var(--font-weight-medium)}.font-normal{--tw-font-weight:var(--font-weight-normal);font-weight:var(--font-weight-normal)}.font-semibold{--tw-font-weight:var(--font-weight-semibold);font-weight:var(--font-weight-semibold)}.tracking-tight{--tw-tracking:var(--tracking-tight);letter-spacing:var(--tracking-tight)}.tracking-wide{--tw-tracking:var(--tracking-wide);letter-spacing:var(--tracking-wide)}.whitespace-nowrap{white-space:nowrap}.whitespace-pre-wrap{white-space:pre-wrap}.text-amber-800{color:var(--color-amber-800)}.text-amber-900{color:var(--color-amber-900)}.text-brand-100{color:var(--color-brand-100)}.text-brand-600{color:var(--color-brand-600)}.text-brand-700{color:var(--color-brand-700)}.text-critical{color:var(--color-critical)}.text-emerald-800{color:var(--color-emerald-800)}.text-emerald-900{color:var(--color-emerald-900)}.text-high{color:var(--color-high)}.text-lime-800{color:var(--color-lime-800)}.text-medium{color:var(--color-medium)}.text-red-900{color:var(--color-red-900)}.text-slate-100{color:var(--color-slate-100)}.text-slate-400{color:var(--color-slate-400)}.text-slate-500{color:var(--color-slate-500)}.text-slate-600{color:var(--color-slate-600)}.text-slate-700{color:var(--color-slate-700)}.text-slate-800{color:var(--color-slate-800)}.text-slate-900{color:var(--color-slate-900)}.text-white{color:var(--color-white)}.uppercase{text-transform:uppercase}.tabular-nums{--tw-numeric-spacing:tabular-nums;font-variant-numeric:var(--tw-ordinal, ) var(--tw-slashed-zero, ) var(--tw-numeric-figure, ) var(--tw-numeric-spacing, ) var(--tw-numeric-fraction, )}.antialiased{-webkit-font-smoothing:antialiased;-moz-osx-font-smoothing:grayscale}.accent-brand-600{accent-color:var(--color-brand-600)}.opacity-50{opacity:.5}.shadow-lg{--tw-shadow:0 10px 15px -3px var(--tw-shadow-color,#0000001a), 0 4px 6px -4px var(--tw-shadow-color,#0000001a);box-shadow:var(--tw-inset-shadow), var(--tw-inset-ring-shadow), var(--tw-ring-offset-shadow), var(--tw-ring-shadow), var(--tw-shadow)}.shadow-sm{--tw-shadow:0 1px 3px 0 var(--tw-shadow-color,#0000001a), 0 1px 2px -1px var(--tw-shadow-color,#0000001a);box-shadow:var(--tw-inset-shadow), var(--tw-inset-ring-shadow), var(--tw-ring-offset-shadow), var(--tw-ring-shadow), var(--tw-shadow)}.ring-1{--tw-ring-shadow:var(--tw-ring-inset, ) 0 0 0 calc(1px + var(--tw-ring-offset-width)) var(--tw-ring-color,currentcolor);box-shadow:var(--tw-inset-shadow), var(--tw-inset-ring-shadow), var(--tw-ring-offset-shadow), var(--tw-ring-shadow), var(--tw-shadow)}.ring-2{--tw-ring-shadow:var(--tw-ring-inset, ) 0 0 0 calc(2px + var(--tw-ring-offset-width)) var(--tw-ring-color,currentcolor);box-shadow:var(--tw-inset-shadow), var(--tw-inset-ring-shadow), var(--tw-ring-offset-shadow), var(--tw-ring-shadow), var(--tw-shadow)}.ring-amber-200{--tw-ring-color:var(--color-amber-200)}.ring-blue-200{--tw-ring-color:var(--color-blue-200)}.ring-brand-100{--tw-ring-color:var(--color-brand-100)}.ring-brand-600{--tw-ring-color:var(--color-brand-600)}.ring-emerald-200{--tw-ring-color:var(--color-emerald-200)}.ring-lime-200{--tw-ring-color:var(--color-lime-200)}.ring-orange-200{--tw-ring-color:var(--color-orange-200)}.ring-red-200{--tw-ring-color:var(--color-red-200)}.ring-slate-200{--tw-ring-color:var(--color-slate-200)}.ring-slate-300{--tw-ring-color:var(--color-slate-300)}.backdrop-blur{--tw-backdrop-blur:blur(8px);-webkit-backdrop-filter:var(--tw-backdrop-blur, ) var(--tw-backdrop-brightness, ) var(--tw-backdrop-contrast, ) var(--tw-backdrop-grayscale, ) var(--tw-backdrop-hue-rotate, ) var(--tw-backdrop-invert, ) var(--tw-backdrop-opacity, ) var(--tw-backdrop-saturate, ) var(--tw-backdrop-sepia, );backdrop-filter:var(--tw-backdrop-blur, ) var(--tw-backdrop-brightness, ) var(--tw-backdrop-contrast, ) var(--tw-backdrop-grayscale, ) var(--tw-backdrop-hue-rotate, ) var(--tw-backdrop-invert, ) var(--tw-backdrop-opacity, ) var(--tw-backdrop-saturate, ) var(--tw-backdrop-sepia, )}.ring-inset{--tw-ring-inset:inset}.placeholder\\:text-slate-400::placeholder{color:var(--color-slate-400)}.first\\:rounded-l-lg:first-child{border-top-left-radius:var(--radius-lg);border-bottom-left-radius:var(--radius-lg)}.first\\:rounded-l-md:first-child{border-top-left-radius:var(--radius-md);border-bottom-left-radius:var(--radius-md)}.last\\:rounded-r-lg:last-child{border-top-right-radius:var(--radius-lg);border-bottom-right-radius:var(--radius-lg)}.last\\:rounded-r-md:last-child{border-top-right-radius:var(--radius-md);border-bottom-right-radius:var(--radius-md)}.open\\:pb-4:is([open],:popover-open,:open){padding-bottom:calc(var(--spacing) * 4)}@media (hover:hover){.hover\\:bg-brand-100:hover{background-color:var(--color-brand-100)}.hover\\:bg-brand-700:hover{background-color:var(--color-brand-700)}.hover\\:bg-slate-50:hover{background-color:var(--color-slate-50)}.hover\\:bg-slate-100:hover{background-color:var(--color-slate-100)}.hover\\:bg-slate-200:hover{background-color:var(--color-slate-200)}.hover\\:text-critical:hover{color:var(--color-critical)}.hover\\:underline:hover{text-decoration-line:underline}}.focus\\:ring-2:focus{--tw-ring-shadow:var(--tw-ring-inset, ) 0 0 0 calc(2px + var(--tw-ring-offset-width)) var(--tw-ring-color,currentcolor);box-shadow:var(--tw-inset-shadow), var(--tw-inset-ring-shadow), var(--tw-ring-offset-shadow), var(--tw-ring-shadow), var(--tw-shadow)}.focus\\:ring-brand-600:focus{--tw-ring-color:var(--color-brand-600)}.focus\\:outline-none:focus{--tw-outline-style:none;outline-style:none}.focus-visible\\:outline-2:focus-visible{outline-style:var(--tw-outline-style);outline-width:2px}.focus-visible\\:outline-offset-2:focus-visible{outline-offset:2px}.focus-visible\\:outline-offset-4:focus-visible{outline-offset:4px}.focus-visible\\:outline-brand-600:focus-visible{outline-color:var(--color-brand-600)}.disabled\\:cursor-not-allowed:disabled{cursor:not-allowed}.disabled\\:opacity-50:disabled{opacity:.5}@media (min-width:40rem){.sm\\:col-span-2{grid-column:span 2/span 2}.sm\\:block{display:block}.sm\\:w-auto{width:auto}.sm\\:flex-none{flex:none}.sm\\:grid-cols-2{grid-template-columns:repeat(2,minmax(0,1fr))}.sm\\:grid-cols-\\[1fr_14rem\\]{grid-template-columns:1fr 14rem}.sm\\:grid-cols-\\[1fr_16rem\\]{grid-template-columns:1fr 16rem}.sm\\:items-center{align-items:center}.sm\\:p-6{padding:calc(var(--spacing) * 6)}.sm\\:p-8{padding:calc(var(--spacing) * 8)}.sm\\:px-4{padding-inline:calc(var(--spacing) * 4)}.sm\\:px-6{padding-inline:calc(var(--spacing) * 6)}.sm\\:text-3xl{font-size:var(--text-3xl);line-height:var(--tw-leading,var(--text-3xl--line-height))}}@media (min-width:48rem){.md\\:sticky{position:sticky}.md\\:top-20{top:calc(var(--spacing) * 20)}.md\\:block{display:block}.md\\:grid-cols-2{grid-template-columns:repeat(2,minmax(0,1fr))}.md\\:grid-cols-\\[14rem_1fr\\]{grid-template-columns:14rem 1fr}}@media (min-width:64rem){.lg\\:col-span-2{grid-column:span 2/span 2}.lg\\:grid-cols-3{grid-template-columns:repeat(3,minmax(0,1fr))}.lg\\:grid-cols-\\[1fr_15rem\\]{grid-template-columns:1fr 15rem}}}@property --tw-space-y-reverse{syntax:"*";inherits:false;initial-value:0}@property --tw-divide-y-reverse{syntax:"*";inherits:false;initial-value:0}@property --tw-border-style{syntax:"*";inherits:false;initial-value:solid}@property --tw-leading{syntax:"*";inherits:false}@property --tw-font-weight{syntax:"*";inherits:false}@property --tw-tracking{syntax:"*";inherits:false}@property --tw-ordinal{syntax:"*";inherits:false}@property --tw-slashed-zero{syntax:"*";inherits:false}@property --tw-numeric-figure{syntax:"*";inherits:false}@property --tw-numeric-spacing{syntax:"*";inherits:false}@property --tw-numeric-fraction{syntax:"*";inherits:false}@property --tw-shadow{syntax:"*";inherits:false;initial-value:0 0 #0000}@property --tw-shadow-color{syntax:"*";inherits:false}@property --tw-shadow-alpha{syntax:"<percentage>";inherits:false;initial-value:100%}@property --tw-inset-shadow{syntax:"*";inherits:false;initial-value:0 0 #0000}@property --tw-inset-shadow-color{syntax:"*";inherits:false}@property --tw-inset-shadow-alpha{syntax:"<percentage>";inherits:false;initial-value:100%}@property --tw-ring-color{syntax:"*";inherits:false}@property --tw-ring-shadow{syntax:"*";inherits:false;initial-value:0 0 #0000}@property --tw-inset-ring-color{syntax:"*";inherits:false}@property --tw-inset-ring-shadow{syntax:"*";inherits:false;initial-value:0 0 #0000}@property --tw-ring-inset{syntax:"*";inherits:false}@property --tw-ring-offset-width{syntax:"<length>";inherits:false;initial-value:0}@property --tw-ring-offset-color{syntax:"*";inherits:false;initial-value:#fff}@property --tw-ring-offset-shadow{syntax:"*";inherits:false;initial-value:0 0 #0000}@property --tw-backdrop-blur{syntax:"*";inherits:false}@property --tw-backdrop-brightness{syntax:"*";inherits:false}@property --tw-backdrop-contrast{syntax:"*";inherits:false}@property --tw-backdrop-grayscale{syntax:"*";inherits:false}@property --tw-backdrop-hue-rotate{syntax:"*";inherits:false}@property --tw-backdrop-invert{syntax:"*";inherits:false}@property --tw-backdrop-opacity{syntax:"*";inherits:false}@property --tw-backdrop-saturate{syntax:"*";inherits:false}@property --tw-backdrop-sepia{syntax:"*";inherits:false}@property --tw-outline-style{syntax:"*";inherits:false;initial-value:solid}@keyframes spin{to{transform:rotate(360deg)}}</style>\n'
+    '@layer properties{@supports (((-webkit-hyphens:none)) and (not (margin-trim:block))) or ((-moz-orient:inline) and (not (color:rgb(from red r g b)))){*,:before,:after,::backdrop{--tw-space-y-reverse:0;--tw-divide-y-reverse:0;--tw-border-style:solid;--tw-leading:initial;--tw-font-weight:initial;--tw-tracking:initial;--tw-ordinal:initial;--tw-slashed-zero:initial;--tw-numeric-figure:initial;--tw-numeric-spacing:initial;--tw-numeric-fraction:initial;--tw-shadow:0 0 #0000;--tw-shadow-color:initial;--tw-shadow-alpha:100%;--tw-inset-shadow:0 0 #0000;--tw-inset-shadow-color:initial;--tw-inset-shadow-alpha:100%;--tw-ring-color:initial;--tw-ring-shadow:0 0 #0000;--tw-inset-ring-color:initial;--tw-inset-ring-shadow:0 0 #0000;--tw-ring-inset:initial;--tw-ring-offset-width:0px;--tw-ring-offset-color:#fff;--tw-ring-offset-shadow:0 0 #0000;--tw-backdrop-blur:initial;--tw-backdrop-brightness:initial;--tw-backdrop-contrast:initial;--tw-backdrop-grayscale:initial;--tw-backdrop-hue-rotate:initial;--tw-backdrop-invert:initial;--tw-backdrop-opacity:initial;--tw-backdrop-saturate:initial;--tw-backdrop-sepia:initial;--tw-outline-style:solid}}}@layer theme{:root,:host{--font-sans:-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", "Noto Sans", Arial, sans-serif, "Apple Color Emoji", "Segoe UI Emoji", "Segoe UI Symbol", "Noto Color Emoji";--font-mono:ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;--color-red-50:oklch(97.1% .013 17.38);--color-red-200:oklch(88.5% .062 18.334);--color-red-900:oklch(39.6% .141 25.723);--color-orange-50:oklch(98% .016 73.684);--color-orange-200:oklch(90.1% .076 70.697);--color-amber-50:oklch(98.7% .022 95.277);--color-amber-200:oklch(92.4% .12 95.746);--color-amber-800:oklch(47.3% .137 46.201);--color-amber-900:oklch(41.4% .112 45.904);--color-lime-50:oklch(98.6% .031 120.757);--color-lime-200:oklch(93.8% .127 124.321);--color-lime-800:oklch(45.3% .124 130.933);--color-emerald-50:oklch(97.9% .021 166.113);--color-emerald-200:oklch(90.5% .093 164.15);--color-emerald-600:oklch(59.6% .145 163.225);--color-emerald-800:oklch(43.2% .095 166.913);--color-emerald-900:oklch(37.8% .077 168.94);--color-blue-50:oklch(97% .014 254.604);--color-blue-200:oklch(88.2% .059 254.128);--color-slate-50:oklch(98.4% .003 247.858);--color-slate-100:oklch(96.8% .007 247.896);--color-slate-200:oklch(92.9% .013 255.508);--color-slate-300:oklch(86.9% .022 252.894);--color-slate-400:oklch(70.4% .04 256.788);--color-slate-500:oklch(55.4% .046 257.417);--color-slate-600:oklch(44.6% .043 257.281);--color-slate-700:oklch(37.2% .044 257.287);--color-slate-800:oklch(27.9% .041 260.031);--color-slate-900:oklch(20.8% .042 265.755);--color-white:#fff;--spacing:.25rem;--container-xs:20rem;--container-sm:24rem;--container-lg:32rem;--container-xl:36rem;--container-2xl:42rem;--container-5xl:64rem;--text-xs:.75rem;--text-xs--line-height:calc(1 / .75);--text-sm:.875rem;--text-sm--line-height:calc(1.25 / .875);--text-base:1rem;--text-base--line-height:calc(1.5 / 1);--text-lg:1.125rem;--text-lg--line-height:calc(1.75 / 1.125);--text-xl:1.25rem;--text-xl--line-height:calc(1.75 / 1.25);--text-2xl:1.5rem;--text-2xl--line-height:calc(2 / 1.5);--text-3xl:1.875rem;--text-3xl--line-height:calc(2.25 / 1.875);--text-4xl:2.25rem;--text-4xl--line-height:calc(2.5 / 2.25);--font-weight-normal:400;--font-weight-medium:500;--font-weight-semibold:600;--font-weight-bold:700;--tracking-tight:-.025em;--tracking-wide:.025em;--leading-tight:1.25;--leading-relaxed:1.625;--radius-sm:.25rem;--radius-md:.375rem;--radius-lg:.5rem;--radius-xl:.75rem;--radius-2xl:1rem;--animate-spin:spin 1s linear infinite;--default-font-family:var(--font-sans);--default-mono-font-family:var(--font-mono);--color-brand-50:#eef4fc;--color-brand-100:#d9e6f8;--color-brand-600:#2a64b8;--color-brand-700:#22528f;--color-critical:#c0262d;--color-high:#c2410c;--color-medium:#a16207;--color-low:#3a7bd5;--color-grade-a:#1f8a4c;--color-grade-b:#4c9a2a;--color-grade-c:#c9a400;--color-grade-d:#e07b00;--color-grade-f:#c0262d}}@layer base{*,:after,:before,::backdrop{box-sizing:border-box;border:0 solid;margin:0;padding:0}::file-selector-button{box-sizing:border-box;border:0 solid;margin:0;padding:0}html,:host{-webkit-text-size-adjust:100%;tab-size:4;line-height:1.5;font-family:var(--default-font-family,-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", "Noto Sans", Arial, sans-serif, "Apple Color Emoji", "Segoe UI Emoji", "Segoe UI Symbol", "Noto Color Emoji");font-feature-settings:var(--default-font-feature-settings,normal);font-variation-settings:var(--default-font-variation-settings,normal);-webkit-tap-highlight-color:transparent}hr{height:0;color:inherit;border-top-width:1px}abbr:where([title]){-webkit-text-decoration:underline dotted;text-decoration:underline dotted}h1,h2,h3,h4,h5,h6{font-size:inherit;font-weight:inherit}a{color:inherit;-webkit-text-decoration:inherit;-webkit-text-decoration:inherit;-webkit-text-decoration:inherit;text-decoration:inherit}b,strong{font-weight:bolder}code,kbd,samp,pre{font-family:var(--default-mono-font-family,ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace);font-feature-settings:var(--default-mono-font-feature-settings,normal);font-variation-settings:var(--default-mono-font-variation-settings,normal);font-size:1em}small{font-size:80%}sub,sup{vertical-align:baseline;font-size:75%;line-height:0;position:relative}sub{bottom:-.25em}sup{top:-.5em}table{text-indent:0;border-color:inherit;border-collapse:collapse}:-moz-focusring:where(:not(iframe)){outline:auto}progress{vertical-align:baseline}summary{display:list-item}ol,ul,menu{list-style:none}img,svg,video,canvas,audio,iframe,embed,object{vertical-align:middle;display:block}img,video{max-width:100%;height:auto}button,input,select,optgroup,textarea{font:inherit;font-feature-settings:inherit;font-variation-settings:inherit;letter-spacing:inherit;color:inherit;opacity:1;background-color:#0000;border-radius:0}::file-selector-button{font:inherit;font-feature-settings:inherit;font-variation-settings:inherit;letter-spacing:inherit;color:inherit;opacity:1;background-color:#0000;border-radius:0}:where(select:is([multiple],[size])) optgroup{font-weight:bolder}:where(select:is([multiple],[size])) optgroup option{padding-inline-start:20px}::file-selector-button{margin-inline-end:4px}::placeholder{opacity:1}@supports (not ((-webkit-appearance:-apple-pay-button))) or (contain-intrinsic-size:1px){::placeholder{color:currentColor}@supports (color:color-mix(in lab, red, red)){::placeholder{color:color-mix(in oklab, currentcolor 50%, transparent)}}}textarea{resize:vertical}::-webkit-search-decoration{-webkit-appearance:none}::-webkit-date-and-time-value{min-height:1lh;text-align:inherit}::-webkit-datetime-edit{display:inline-flex}::-webkit-datetime-edit-fields-wrapper{padding:0}::-webkit-datetime-edit{padding-block:0}::-webkit-datetime-edit-year-field{padding-block:0}::-webkit-datetime-edit-month-field{padding-block:0}::-webkit-datetime-edit-day-field{padding-block:0}::-webkit-datetime-edit-hour-field{padding-block:0}::-webkit-datetime-edit-minute-field{padding-block:0}::-webkit-datetime-edit-second-field{padding-block:0}::-webkit-datetime-edit-millisecond-field{padding-block:0}::-webkit-datetime-edit-meridiem-field{padding-block:0}::-webkit-calendar-picker-indicator{line-height:1}:-moz-ui-invalid{box-shadow:none}button,input:where([type=button],[type=reset],[type=submit]){appearance:button}::file-selector-button{appearance:button}::-webkit-inner-spin-button{height:auto}::-webkit-outer-spin-button{height:auto}[hidden]:where(:not([hidden=until-found])){display:none!important}button:not(:disabled),[role=button],summary{cursor:pointer}}@layer components;@layer utilities{.pointer-events-auto{pointer-events:auto}.pointer-events-none{pointer-events:none}.absolute{position:absolute}.fixed{position:fixed}.relative{position:relative}.sticky{position:sticky}.inset-0{inset:0}.inset-x-0{inset-inline:0}.top-0{top:0}.-right-6{right:calc(var(--spacing) * -6)}.-bottom-8{bottom:calc(var(--spacing) * -8)}.bottom-6{bottom:calc(var(--spacing) * 6)}.z-20{z-index:20}.z-40{z-index:40}.z-50{z-index:50}.mx-auto{margin-inline:auto}.mt-0\\.5{margin-top:calc(var(--spacing) * .5)}.mt-1{margin-top:var(--spacing)}.mt-1\\.5{margin-top:calc(var(--spacing) * 1.5)}.mt-2{margin-top:calc(var(--spacing) * 2)}.mt-3{margin-top:calc(var(--spacing) * 3)}.mt-4{margin-top:calc(var(--spacing) * 4)}.mt-5{margin-top:calc(var(--spacing) * 5)}.mt-6{margin-top:calc(var(--spacing) * 6)}.mt-8{margin-top:calc(var(--spacing) * 8)}.mt-10{margin-top:calc(var(--spacing) * 10)}.mt-auto{margin-top:auto}.mb-1\\.5{margin-bottom:calc(var(--spacing) * 1.5)}.mb-6{margin-bottom:calc(var(--spacing) * 6)}.line-clamp-3{-webkit-line-clamp:3;-webkit-box-orient:vertical;display:-webkit-box;overflow:hidden}.block{display:block}.flex{display:flex}.grid{display:grid}.hidden{display:none}.inline-flex{display:inline-flex}.size-2{width:calc(var(--spacing) * 2);height:calc(var(--spacing) * 2)}.size-2\\.5{width:calc(var(--spacing) * 2.5);height:calc(var(--spacing) * 2.5)}.size-4{width:calc(var(--spacing) * 4);height:calc(var(--spacing) * 4)}.size-5{width:calc(var(--spacing) * 5);height:calc(var(--spacing) * 5)}.size-6{width:calc(var(--spacing) * 6);height:calc(var(--spacing) * 6)}.size-9{width:calc(var(--spacing) * 9);height:calc(var(--spacing) * 9)}.size-12{width:calc(var(--spacing) * 12);height:calc(var(--spacing) * 12)}.size-20{width:calc(var(--spacing) * 20);height:calc(var(--spacing) * 20)}.h-6{height:calc(var(--spacing) * 6)}.h-12{height:calc(var(--spacing) * 12)}.h-56{height:calc(var(--spacing) * 56)}.h-\\[80vh\\]{height:80vh}.max-h-60{max-height:calc(var(--spacing) * 60)}.max-h-72{max-height:calc(var(--spacing) * 72)}.max-h-\\[92vh\\]{max-height:92vh}.min-h-screen{min-height:100vh}.w-1\\.5{width:calc(var(--spacing) * 1.5)}.w-36{width:calc(var(--spacing) * 36)}.w-full{width:100%}.max-w-2xl{max-width:var(--container-2xl)}.max-w-5xl{max-width:var(--container-5xl)}.max-w-lg{max-width:var(--container-lg)}.max-w-sm{max-width:var(--container-sm)}.max-w-xl{max-width:var(--container-xl)}.max-w-xs{max-width:var(--container-xs)}.min-w-0{min-width:0}.flex-1{flex:1}.flex-none{flex:none}.animate-spin{animation:var(--animate-spin)}.list-decimal{list-style-type:decimal}.list-disc{list-style-type:disc}.grid-cols-3{grid-template-columns:repeat(3,minmax(0,1fr))}.flex-col{flex-direction:column}.flex-wrap{flex-wrap:wrap}.place-items-center{place-items:center}.items-baseline{align-items:baseline}.items-center{align-items:center}.items-end{align-items:flex-end}.items-start{align-items:flex-start}.justify-between{justify-content:space-between}.justify-center{justify-content:center}.justify-end{justify-content:flex-end}.gap-0\\.5{gap:calc(var(--spacing) * .5)}.gap-1{gap:var(--spacing)}.gap-2{gap:calc(var(--spacing) * 2)}.gap-3{gap:calc(var(--spacing) * 3)}.gap-4{gap:calc(var(--spacing) * 4)}.gap-5{gap:calc(var(--spacing) * 5)}.gap-6{gap:calc(var(--spacing) * 6)}:where(.space-y-0\\.5>:not(:last-child)){--tw-space-y-reverse:0;margin-block-start:calc(calc(var(--spacing) * .5) * var(--tw-space-y-reverse));margin-block-end:calc(calc(var(--spacing) * .5) * calc(1 - var(--tw-space-y-reverse)))}:where(.space-y-1>:not(:last-child)){--tw-space-y-reverse:0;margin-block-start:calc(var(--spacing) * var(--tw-space-y-reverse));margin-block-end:calc(var(--spacing) * calc(1 - var(--tw-space-y-reverse)))}:where(.space-y-1\\.5>:not(:last-child)){--tw-space-y-reverse:0;margin-block-start:calc(calc(var(--spacing) * 1.5) * var(--tw-space-y-reverse));margin-block-end:calc(calc(var(--spacing) * 1.5) * calc(1 - var(--tw-space-y-reverse)))}:where(.space-y-2>:not(:last-child)){--tw-space-y-reverse:0;margin-block-start:calc(calc(var(--spacing) * 2) * var(--tw-space-y-reverse));margin-block-end:calc(calc(var(--spacing) * 2) * calc(1 - var(--tw-space-y-reverse)))}:where(.space-y-3>:not(:last-child)){--tw-space-y-reverse:0;margin-block-start:calc(calc(var(--spacing) * 3) * var(--tw-space-y-reverse));margin-block-end:calc(calc(var(--spacing) * 3) * calc(1 - var(--tw-space-y-reverse)))}:where(.space-y-4>:not(:last-child)){--tw-space-y-reverse:0;margin-block-start:calc(calc(var(--spacing) * 4) * var(--tw-space-y-reverse));margin-block-end:calc(calc(var(--spacing) * 4) * calc(1 - var(--tw-space-y-reverse)))}:where(.space-y-6>:not(:last-child)){--tw-space-y-reverse:0;margin-block-start:calc(calc(var(--spacing) * 6) * var(--tw-space-y-reverse));margin-block-end:calc(calc(var(--spacing) * 6) * calc(1 - var(--tw-space-y-reverse)))}.gap-x-3{column-gap:calc(var(--spacing) * 3)}.gap-x-4{column-gap:calc(var(--spacing) * 4)}.gap-y-1{row-gap:var(--spacing)}.gap-y-2{row-gap:calc(var(--spacing) * 2)}:where(.divide-y>:not(:last-child)){--tw-divide-y-reverse:0;border-bottom-style:var(--tw-border-style);border-top-style:var(--tw-border-style);border-top-width:calc(1px * var(--tw-divide-y-reverse));border-bottom-width:calc(1px * calc(1 - var(--tw-divide-y-reverse)))}:where(.divide-slate-100>:not(:last-child)){border-color:var(--color-slate-100)}.truncate{text-overflow:ellipsis;white-space:nowrap;overflow:hidden}.overflow-auto{overflow:auto}.overflow-hidden{overflow:hidden}.overflow-y-auto{overflow-y:auto}.rounded{border-radius:.25rem}.rounded-2xl{border-radius:var(--radius-2xl)}.rounded-full{border-radius:2147483647px}.rounded-lg{border-radius:var(--radius-lg)}.rounded-md{border-radius:var(--radius-md)}.rounded-sm{border-radius:var(--radius-sm)}.rounded-xl{border-radius:var(--radius-xl)}.border{border-style:var(--tw-border-style);border-width:1px}.border-0{border-style:var(--tw-border-style);border-width:0}.border-b{border-bottom-style:var(--tw-border-style);border-bottom-width:1px}.border-l-4{border-left-style:var(--tw-border-style);border-left-width:4px}.border-dashed{--tw-border-style:dashed;border-style:dashed}.border-brand-600{border-color:var(--color-brand-600)}.border-critical{border-color:var(--color-critical)}.border-high{border-color:var(--color-high)}.border-low{border-color:var(--color-low)}.border-medium{border-color:var(--color-medium)}.border-slate-200{border-color:var(--color-slate-200)}.border-slate-300{border-color:var(--color-slate-300)}.bg-amber-50{background-color:var(--color-amber-50)}.bg-blue-50{background-color:var(--color-blue-50)}.bg-brand-50{background-color:var(--color-brand-50)}.bg-brand-600{background-color:var(--color-brand-600)}.bg-critical{background-color:var(--color-critical)}.bg-emerald-50{background-color:var(--color-emerald-50)}.bg-emerald-600{background-color:var(--color-emerald-600)}.bg-grade-a{background-color:var(--color-grade-a)}.bg-grade-b{background-color:var(--color-grade-b)}.bg-grade-c{background-color:var(--color-grade-c)}.bg-grade-d{background-color:var(--color-grade-d)}.bg-grade-f{background-color:var(--color-grade-f)}.bg-high{background-color:var(--color-high)}.bg-lime-50{background-color:var(--color-lime-50)}.bg-low{background-color:var(--color-low)}.bg-medium{background-color:var(--color-medium)}.bg-orange-50{background-color:var(--color-orange-50)}.bg-red-50{background-color:var(--color-red-50)}.bg-slate-50{background-color:var(--color-slate-50)}.bg-slate-100{background-color:var(--color-slate-100)}.bg-slate-200{background-color:var(--color-slate-200)}.bg-slate-900{background-color:var(--color-slate-900)}.bg-slate-900\\/40{background-color:#0f172b66}@supports (color:color-mix(in lab, red, red)){.bg-slate-900\\/40{background-color:color-mix(in oklab, var(--color-slate-900) 40%, transparent)}}.bg-white{background-color:var(--color-white)}.bg-white\\/90{background-color:#ffffffe6}@supports (color:color-mix(in lab, red, red)){.bg-white\\/90{background-color:color-mix(in oklab, var(--color-white) 90%, transparent)}}.p-1{padding:var(--spacing)}.p-3{padding:calc(var(--spacing) * 3)}.p-4{padding:calc(var(--spacing) * 4)}.p-5{padding:calc(var(--spacing) * 5)}.p-6{padding:calc(var(--spacing) * 6)}.px-1{padding-inline:var(--spacing)}.px-2{padding-inline:calc(var(--spacing) * 2)}.px-2\\.5{padding-inline:calc(var(--spacing) * 2.5)}.px-3{padding-inline:calc(var(--spacing) * 3)}.px-4{padding-inline:calc(var(--spacing) * 4)}.px-5{padding-inline:calc(var(--spacing) * 5)}.py-0\\.5{padding-block:calc(var(--spacing) * .5)}.py-1{padding-block:var(--spacing)}.py-1\\.5{padding-block:calc(var(--spacing) * 1.5)}.py-2{padding-block:calc(var(--spacing) * 2)}.py-2\\.5{padding-block:calc(var(--spacing) * 2.5)}.py-3{padding-block:calc(var(--spacing) * 3)}.py-4{padding-block:calc(var(--spacing) * 4)}.py-8{padding-block:calc(var(--spacing) * 8)}.pt-2{padding-top:calc(var(--spacing) * 2)}.pl-5{padding-left:calc(var(--spacing) * 5)}.text-center{text-align:center}.text-left{text-align:left}.text-right{text-align:right}.font-mono{font-family:var(--font-mono)}.text-2xl{font-size:var(--text-2xl);line-height:var(--tw-leading,var(--text-2xl--line-height))}.text-4xl{font-size:var(--text-4xl);line-height:var(--tw-leading,var(--text-4xl--line-height))}.text-base{font-size:var(--text-base);line-height:var(--tw-leading,var(--text-base--line-height))}.text-lg{font-size:var(--text-lg);line-height:var(--tw-leading,var(--text-lg--line-height))}.text-sm{font-size:var(--text-sm);line-height:var(--tw-leading,var(--text-sm--line-height))}.text-xl{font-size:var(--text-xl);line-height:var(--tw-leading,var(--text-xl--line-height))}.text-xs{font-size:var(--text-xs);line-height:var(--tw-leading,var(--text-xs--line-height))}.text-\\[11px\\]{font-size:11px}.leading-relaxed{--tw-leading:var(--leading-relaxed);line-height:var(--leading-relaxed)}.leading-tight{--tw-leading:var(--leading-tight);line-height:var(--leading-tight)}.font-bold{--tw-font-weight:var(--font-weight-bold);font-weight:var(--font-weight-bold)}.font-medium{--tw-font-weight:var(--font-weight-medium);font-weight:var(--font-weight-medium)}.font-normal{--tw-font-weight:var(--font-weight-normal);font-weight:var(--font-weight-normal)}.font-semibold{--tw-font-weight:var(--font-weight-semibold);font-weight:var(--font-weight-semibold)}.tracking-tight{--tw-tracking:var(--tracking-tight);letter-spacing:var(--tracking-tight)}.tracking-wide{--tw-tracking:var(--tracking-wide);letter-spacing:var(--tracking-wide)}.whitespace-nowrap{white-space:nowrap}.whitespace-pre-wrap{white-space:pre-wrap}.text-amber-800{color:var(--color-amber-800)}.text-amber-900{color:var(--color-amber-900)}.text-brand-100{color:var(--color-brand-100)}.text-brand-600{color:var(--color-brand-600)}.text-brand-700{color:var(--color-brand-700)}.text-critical{color:var(--color-critical)}.text-emerald-800{color:var(--color-emerald-800)}.text-emerald-900{color:var(--color-emerald-900)}.text-high{color:var(--color-high)}.text-lime-800{color:var(--color-lime-800)}.text-medium{color:var(--color-medium)}.text-red-900{color:var(--color-red-900)}.text-slate-100{color:var(--color-slate-100)}.text-slate-400{color:var(--color-slate-400)}.text-slate-500{color:var(--color-slate-500)}.text-slate-600{color:var(--color-slate-600)}.text-slate-700{color:var(--color-slate-700)}.text-slate-800{color:var(--color-slate-800)}.text-slate-900{color:var(--color-slate-900)}.text-white{color:var(--color-white)}.uppercase{text-transform:uppercase}.tabular-nums{--tw-numeric-spacing:tabular-nums;font-variant-numeric:var(--tw-ordinal, ) var(--tw-slashed-zero, ) var(--tw-numeric-figure, ) var(--tw-numeric-spacing, ) var(--tw-numeric-fraction, )}.underline{text-decoration-line:underline}.antialiased{-webkit-font-smoothing:antialiased;-moz-osx-font-smoothing:grayscale}.accent-brand-600{accent-color:var(--color-brand-600)}.opacity-50{opacity:.5}.shadow-lg{--tw-shadow:0 10px 15px -3px var(--tw-shadow-color,#0000001a), 0 4px 6px -4px var(--tw-shadow-color,#0000001a);box-shadow:var(--tw-inset-shadow), var(--tw-inset-ring-shadow), var(--tw-ring-offset-shadow), var(--tw-ring-shadow), var(--tw-shadow)}.shadow-sm{--tw-shadow:0 1px 3px 0 var(--tw-shadow-color,#0000001a), 0 1px 2px -1px var(--tw-shadow-color,#0000001a);box-shadow:var(--tw-inset-shadow), var(--tw-inset-ring-shadow), var(--tw-ring-offset-shadow), var(--tw-ring-shadow), var(--tw-shadow)}.shadow-xl{--tw-shadow:0 20px 25px -5px var(--tw-shadow-color,#0000001a), 0 8px 10px -6px var(--tw-shadow-color,#0000001a);box-shadow:var(--tw-inset-shadow), var(--tw-inset-ring-shadow), var(--tw-ring-offset-shadow), var(--tw-ring-shadow), var(--tw-shadow)}.ring-1{--tw-ring-shadow:var(--tw-ring-inset, ) 0 0 0 calc(1px + var(--tw-ring-offset-width)) var(--tw-ring-color,currentcolor);box-shadow:var(--tw-inset-shadow), var(--tw-inset-ring-shadow), var(--tw-ring-offset-shadow), var(--tw-ring-shadow), var(--tw-shadow)}.ring-2{--tw-ring-shadow:var(--tw-ring-inset, ) 0 0 0 calc(2px + var(--tw-ring-offset-width)) var(--tw-ring-color,currentcolor);box-shadow:var(--tw-inset-shadow), var(--tw-inset-ring-shadow), var(--tw-ring-offset-shadow), var(--tw-ring-shadow), var(--tw-shadow)}.ring-amber-200{--tw-ring-color:var(--color-amber-200)}.ring-blue-200{--tw-ring-color:var(--color-blue-200)}.ring-brand-100{--tw-ring-color:var(--color-brand-100)}.ring-brand-600{--tw-ring-color:var(--color-brand-600)}.ring-emerald-200{--tw-ring-color:var(--color-emerald-200)}.ring-lime-200{--tw-ring-color:var(--color-lime-200)}.ring-orange-200{--tw-ring-color:var(--color-orange-200)}.ring-red-200{--tw-ring-color:var(--color-red-200)}.ring-slate-200{--tw-ring-color:var(--color-slate-200)}.ring-slate-300{--tw-ring-color:var(--color-slate-300)}.backdrop-blur{--tw-backdrop-blur:blur(8px);-webkit-backdrop-filter:var(--tw-backdrop-blur, ) var(--tw-backdrop-brightness, ) var(--tw-backdrop-contrast, ) var(--tw-backdrop-grayscale, ) var(--tw-backdrop-hue-rotate, ) var(--tw-backdrop-invert, ) var(--tw-backdrop-opacity, ) var(--tw-backdrop-saturate, ) var(--tw-backdrop-sepia, );backdrop-filter:var(--tw-backdrop-blur, ) var(--tw-backdrop-brightness, ) var(--tw-backdrop-contrast, ) var(--tw-backdrop-grayscale, ) var(--tw-backdrop-hue-rotate, ) var(--tw-backdrop-invert, ) var(--tw-backdrop-opacity, ) var(--tw-backdrop-saturate, ) var(--tw-backdrop-sepia, )}.ring-inset{--tw-ring-inset:inset}.placeholder\\:text-slate-400::placeholder{color:var(--color-slate-400)}.first\\:rounded-l-lg:first-child{border-top-left-radius:var(--radius-lg);border-bottom-left-radius:var(--radius-lg)}.first\\:rounded-l-md:first-child{border-top-left-radius:var(--radius-md);border-bottom-left-radius:var(--radius-md)}.last\\:rounded-r-lg:last-child{border-top-right-radius:var(--radius-lg);border-bottom-right-radius:var(--radius-lg)}.last\\:rounded-r-md:last-child{border-top-right-radius:var(--radius-md);border-bottom-right-radius:var(--radius-md)}.open\\:pb-4:is([open],:popover-open,:open){padding-bottom:calc(var(--spacing) * 4)}@media (hover:hover){.hover\\:bg-brand-100:hover{background-color:var(--color-brand-100)}.hover\\:bg-brand-700:hover{background-color:var(--color-brand-700)}.hover\\:bg-slate-50:hover{background-color:var(--color-slate-50)}.hover\\:bg-slate-100:hover{background-color:var(--color-slate-100)}.hover\\:bg-slate-200:hover{background-color:var(--color-slate-200)}.hover\\:text-critical:hover{color:var(--color-critical)}.hover\\:text-slate-700:hover{color:var(--color-slate-700)}.hover\\:underline:hover{text-decoration-line:underline}}.focus\\:ring-2:focus{--tw-ring-shadow:var(--tw-ring-inset, ) 0 0 0 calc(2px + var(--tw-ring-offset-width)) var(--tw-ring-color,currentcolor);box-shadow:var(--tw-inset-shadow), var(--tw-inset-ring-shadow), var(--tw-ring-offset-shadow), var(--tw-ring-shadow), var(--tw-shadow)}.focus\\:ring-brand-600:focus{--tw-ring-color:var(--color-brand-600)}.focus\\:outline-none:focus{--tw-outline-style:none;outline-style:none}.focus-visible\\:outline-2:focus-visible{outline-style:var(--tw-outline-style);outline-width:2px}.focus-visible\\:outline-offset-2:focus-visible{outline-offset:2px}.focus-visible\\:outline-offset-4:focus-visible{outline-offset:4px}.focus-visible\\:outline-brand-600:focus-visible{outline-color:var(--color-brand-600)}.disabled\\:cursor-not-allowed:disabled{cursor:not-allowed}.disabled\\:opacity-50:disabled{opacity:.5}@media (min-width:40rem){.sm\\:col-span-2{grid-column:span 2/span 2}.sm\\:block{display:block}.sm\\:inline{display:inline}.sm\\:w-auto{width:auto}.sm\\:flex-none{flex:none}.sm\\:grid-cols-2{grid-template-columns:repeat(2,minmax(0,1fr))}.sm\\:grid-cols-\\[1fr_14rem\\]{grid-template-columns:1fr 14rem}.sm\\:grid-cols-\\[1fr_16rem_auto\\]{grid-template-columns:1fr 16rem auto}.sm\\:items-center{align-items:center}.sm\\:p-6{padding:calc(var(--spacing) * 6)}.sm\\:p-8{padding:calc(var(--spacing) * 8)}.sm\\:px-4{padding-inline:calc(var(--spacing) * 4)}.sm\\:px-6{padding-inline:calc(var(--spacing) * 6)}.sm\\:text-3xl{font-size:var(--text-3xl);line-height:var(--tw-leading,var(--text-3xl--line-height))}}@media (min-width:48rem){.md\\:sticky{position:sticky}.md\\:top-20{top:calc(var(--spacing) * 20)}.md\\:block{display:block}.md\\:grid-cols-2{grid-template-columns:repeat(2,minmax(0,1fr))}.md\\:grid-cols-\\[14rem_1fr\\]{grid-template-columns:14rem 1fr}}@media (min-width:64rem){.lg\\:col-span-2{grid-column:span 2/span 2}.lg\\:grid-cols-3{grid-template-columns:repeat(3,minmax(0,1fr))}.lg\\:grid-cols-\\[1fr_15rem\\]{grid-template-columns:1fr 15rem}}}@property --tw-space-y-reverse{syntax:"*";inherits:false;initial-value:0}@property --tw-divide-y-reverse{syntax:"*";inherits:false;initial-value:0}@property --tw-border-style{syntax:"*";inherits:false;initial-value:solid}@property --tw-leading{syntax:"*";inherits:false}@property --tw-font-weight{syntax:"*";inherits:false}@property --tw-tracking{syntax:"*";inherits:false}@property --tw-ordinal{syntax:"*";inherits:false}@property --tw-slashed-zero{syntax:"*";inherits:false}@property --tw-numeric-figure{syntax:"*";inherits:false}@property --tw-numeric-spacing{syntax:"*";inherits:false}@property --tw-numeric-fraction{syntax:"*";inherits:false}@property --tw-shadow{syntax:"*";inherits:false;initial-value:0 0 #0000}@property --tw-shadow-color{syntax:"*";inherits:false}@property --tw-shadow-alpha{syntax:"<percentage>";inherits:false;initial-value:100%}@property --tw-inset-shadow{syntax:"*";inherits:false;initial-value:0 0 #0000}@property --tw-inset-shadow-color{syntax:"*";inherits:false}@property --tw-inset-shadow-alpha{syntax:"<percentage>";inherits:false;initial-value:100%}@property --tw-ring-color{syntax:"*";inherits:false}@property --tw-ring-shadow{syntax:"*";inherits:false;initial-value:0 0 #0000}@property --tw-inset-ring-color{syntax:"*";inherits:false}@property --tw-inset-ring-shadow{syntax:"*";inherits:false;initial-value:0 0 #0000}@property --tw-ring-inset{syntax:"*";inherits:false}@property --tw-ring-offset-width{syntax:"<length>";inherits:false;initial-value:0}@property --tw-ring-offset-color{syntax:"*";inherits:false;initial-value:#fff}@property --tw-ring-offset-shadow{syntax:"*";inherits:false;initial-value:0 0 #0000}@property --tw-backdrop-blur{syntax:"*";inherits:false}@property --tw-backdrop-brightness{syntax:"*";inherits:false}@property --tw-backdrop-contrast{syntax:"*";inherits:false}@property --tw-backdrop-grayscale{syntax:"*";inherits:false}@property --tw-backdrop-hue-rotate{syntax:"*";inherits:false}@property --tw-backdrop-invert{syntax:"*";inherits:false}@property --tw-backdrop-opacity{syntax:"*";inherits:false}@property --tw-backdrop-saturate{syntax:"*";inherits:false}@property --tw-backdrop-sepia{syntax:"*";inherits:false}@property --tw-outline-style{syntax:"*";inherits:false;initial-value:solid}@keyframes spin{to{transform:rotate(360deg)}}</style>\n'
     '</head>\n'
     '<body class="min-h-screen bg-slate-50 text-slate-900 antialiased">\n'
     '<header class="sticky top-0 z-20 border-b border-slate-200 bg-white/90 backdrop-blur">\n'
@@ -540,7 +677,7 @@ PAGE_HTML = "".join([
     '      <img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAYAAACqaXHeAAAHw0lEQVR42uWbbYhcVxnH/89zz713Zl8y241i+0FpoYqGmuxSUkwUksYmwQYEu8w2ak1bk6KozQsV/CLurhWRYkl2U8SXRtLYYrqjIJRS8tpIUyotks2GVoitLYhUxV12sjs7M/fecx4/3Lnr7Lg7uzt7Z2d2e+B+GWZnz/93zvN6zyHMNfqEMQABSAChTY8VtsH4eyD6cxC5XcR0EJFCEw0RCYh4AqC3wdZlsP3i1ScTf4w0oA+EATKVf0eVH6TTYmUypAFg05HsAwAfJJjNrJIQ45ceA0DQXINAzCC2QWzDBHkI+A3ADF09mnq2UtucANLDYmV6SXcd/PvHYaV+zk7bDtFFGD8HATQJCAQCiNCUQwQCEYIQYLHdBrIcGG/qInT2myNDH/1rpPH/AER07vj2P3eqRPtpZqczKGYDAhhEjNU4RIwARrkpZXRxXHtT91976ubz5TuBSktvIdOrN37n/R3stL8EiGOCYtBsdr4c/8DKVQB7xrvxhdGnbrkYaabI4X36cPY2i/jPIOowQVETkYU1NEREs3ItiExomb7z2rGPvIs+EPch9GdsgpNsJztKK7+mxAMAEVkmKAZsJzvIqJPo66f0W5nQmW08NHG/nUid9vNja2bbVzMHO7le+YXxvaOD65+ndFqs67eMvc5OW7fxcwZArKvPDYgXEsaD+YZmu5WNN3XlE++vv4u6Hh3fBmVdEuNLnOGNKJxErigrDoEJcG2qug+IbUJQ3K6E5D5WSRjPNxTT6jMBeU/w4I4k7r3TQa4gsFbAq4gBiIHr/9D48e9ycG2acycIYFglLaO9+5RAtsL4KCU5caUjcBTh968VsO0OG1s+aa/oDmhxCcaEMX4uSyABwfgQ0FYG4TYxPuKTH/5TZiBfBB4avIEzVzwAgBcAxtTvCUq/P12UBbNmMT4AupUhSIW5fbzpbbgLQls8cmIS50Y8OAowEsKp60MLeygJt0iKw7BXn8LGCKAYUBbh0NMhBGUBgW6KgAgC7Lrn+JUQzjYVBGBFipxyCIebDMKKVXmzdsKvJnH2SnNAWNEyN4Jgq9AczkQQzAcEQDkER4XmcOaKB8Xh5x8IABEEqwThyIlJ/OFPRTA1BsKiAXDMjTABoCwg7wHjU9LcJkCl3F6beCBEvzGREzz+lVZ8/Z5EmCBRkwIQAR76fBIJm+AHy5toJP7GtKD/y614YHsC2jRG/KIAMIW5dc8WF0f3t8HXgqDGCVeK/1pJvNXAlisv1v7/c8Pgs5+ycfyRdgQ1QGhG8UtygsoKvfSubgeDS4QQic9OC/r2huKDJhC/5DDIFJa0OzctHsKsld/bin13h+JVk7xpWPI0FIfp685NDgYPVIdQLv4HyxRvTH3yhJrWIcrhd3bND6FS/IPLES//q/PjhlDzRqwGIU7xUYg8cT6PF14PM0ZtmgDAfBCiCWdjEm8xcOrlAn40PI3vnZrCuREPFsdXRS7bFZVDOHagHb4WjE+FDm854qMo8czLBfSfzqGzjWDXobMUiy+OStpdXQ5+sq8N3+9twb67wzhfq3hVEv/D0zmkWmimgIq7vRZbMIpK2i/e5WL/PcmZCS9X/LoWmknH69FjjDUaR17a1JgqVxM/Z2fp6Umcu7o8CLGnI0xhyKpV/Kkq4udrr81AME0AoJZRLr5/AfHVIETvHVYVgMhR/uZSAQMlh7eQ+PkgnB3xwLQ0c+BGi7dK4vt/u7iVrwbh4C8n8epffHxoHS96J6jVLL4SgrEIR05MoWerG74glSbdAVGIfDYG8eW/aSug4AtOXsgvunWnGiGeCfj1+QIeH87hprbwHb7EUORIlCw5tGgTaJgPuKmNkLBDU4izHRglTE3rBKNk6UufcXHsQDs8X5q7KVovCIEBdneHBZQXNA5Cw0wg6izt7g5LaS+ovdu8KgGUl9K7ShD8BkBoeCY4C8Ij7ct677AqAcyC0OVg6EBt7x1qBiCAH28giq+9Vl8IBAF8hiBLzAvmYVGdX89n5r1Dl4Oj+9tR9AVeUI/rGSLEDAiyDMK7xDYg1Y+KtbgEZkCp+h5xc0q56e5uBycPrkPSxcyhx/j0Q4htAHhPQfAq2N4slBea87vhxEb+FmC6KDPHUeteLGmgNUHo2ZLAMxfzSDgU22k+IQjYBlC4TF2P/nsblLvgYemiLyt+gsMI0OrSzMHreE1AQRtvO6WHxbp+eewNdtq6qh2XJ2qMq6wD9FnH5TnTS1pAT5DlkMj8nKMiY6Wf+N2fCFkOCdETmQxpTqeHrdGhzud1fvwVlUgpEQmwRoeIBCqRUkF+/JXRwc5hpIctzmxICwAEoh7Wfj7LylUiRq898UazcpX281kt6mEAwIa0MAbIIJ3hN493vGN0sQdgj1XCWks7Ibw2l7AA8oye7nnzeMc7SGcYA2TCgJbp1em0WNeGPnxBe5N7AB5TbskcRMxqXnYRCZSbUgCN6cLUvdeGbr6QTouFTG/ZxcnSiG5UbvjWv2533OQvVv/V2dbS1dncRa848Y23fvaxtyvvD1e/PH148qsgHCLIZlIJwPgQE0BExx2YY0jtCUQWiBXANiS6PC168Oqxjucqtc0LAEDF9fk+3vjYd7eTkT0QswVibgWkE4DbZMtfBGgcxO+B+DVhenH0yZ9eAgZMtevz/wXn2A6xtvAS1wAAAABJRU5ErkJggg==" alt="nDessk logo" width="36" height="36" class="size-9 flex-none">\n'
     '      <span>\n'
     '        <span class="block text-base font-semibold leading-tight">Homenet</span>\n'
-    '        <span class="block text-xs text-slate-500"><span id="ver"></span>Home network check-up · a project of nDessk</span>\n'
+    '        <span class="block text-xs text-slate-500">Home network check-up · a project of nDessk<span id="ver" class="hidden sm:inline"></span></span>\n'
     '      </span>\n'
     '    </button>\n'
     '    <nav class="flex items-center gap-2">\n'
@@ -552,7 +689,8 @@ PAGE_HTML = "".join([
     '\n'
     '<main id="app" class="mx-auto max-w-5xl px-4 py-8 sm:px-6" aria-live="polite"></main>\n'
     '\n'
-    '<div id="toast" class="pointer-events-none fixed inset-x-0 bottom-6 z-30 flex justify-center px-4"></div>\n'
+    '<div id="toast" class="pointer-events-none fixed inset-x-0 bottom-6 z-50 flex justify-center px-4"></div>\n'
+    '<div id="modal"></div>\n'
     '\n'
     '<datalist id="brandlist"></datalist>\n'
     '<datalist id="roomlist"></datalist>\n'
@@ -825,12 +963,14 @@ PAGE_HTML = "".join([
     '\n'
     'const STEP = {};\n'
     'STEP.unknown = () => {\n'
-    '  const rows = S.review.unknown.map((d) => `<li class="grid gap-2 py-4 sm:grid-cols-[1fr_16rem] sm:items-center">\n'
+    '  const rows = S.review.unknown.map((d) => `<li class="grid gap-2 py-4 sm:grid-cols-[1fr_16rem_auto] sm:items-center">\n'
     '      <div class="min-w-0"><p class="font-medium"><span aria-hidden="true">${esc(d.icon)}</span> ${esc(d.category)} <span class="font-mono text-sm font-normal text-slate-500">${esc(d.ip)}</span></p>\n'
     '        <p class="truncate text-sm text-slate-500">${esc(d.hint)}</p></div>\n'
-    '      <input class="${INPUT}" data-g="labels" data-k="${esc(d.ip)}" value="${esc(S.w.labels[d.ip] || "")}" placeholder="What is it? (optional)" aria-label="What is ${esc(d.ip)}?"></li>`).join("");\n'
+    '      <input class="${INPUT}" data-g="labels" data-k="${esc(d.ip)}" value="${esc(S.w.labels[d.ip] || "")}" placeholder="What is it? (optional)" aria-label="What is ${esc(d.ip)}?">\n'
+    '      <button type="button" class="${QUIET}" data-act="find" data-ip="${esc(d.ip)}">Find it</button></li>`).join("");\n'
     '  return `<div class="${CARD}"><h2 class="text-lg font-semibold">Devices it couldn\'t identify</h2>\n'
     '    <p class="mt-1 text-sm text-slate-600">If the household recognises one, type what it is, e.g. "Wyze cam in garage" or "Kasa plug, lamp". Their answer is remembered for next time. Leave the rest blank.</p>\n'
+    '    <p class="mt-2 text-sm text-slate-600">Not sure which gadget it is? <b class="font-medium">Find it</b> watches the device while you switch things off one at a time.</p>\n'
     '    <ul class="mt-2 divide-y divide-slate-100">${rows}</ul></div>`;\n'
     '};\n'
     '\n'
@@ -976,7 +1116,7 @@ PAGE_HTML = "".join([
     '      <ul class="mt-3 space-y-3">${its.map(itemCard).join("")}</ul></section>`;\n'
     '  }).join("");\n'
     '  const visits = h.visits.filter((v) => v.score != null);\n'
-    '  const trend = visits.length > 1 ? `<p class="mt-2 text-sm text-slate-600">Scores by visit: ${visits.map((v) => `<span class="tabular-nums">${esc(v.score)}</span>`).join(" → ")}</p>` : "";\n'
+    '  const trend = visits.length > 1 ? `<p class="mt-2 text-sm text-slate-600">Scores by visit: ${visits.map((v) => `<span class="tabular-nums">${esc(v.score)}</span>`).join(" → ")}${cur.score != null && cur.score !== visits[visits.length - 1].score ? ` <span class="text-slate-500">(each on the day of the scan) · now <span class="tabular-nums">${esc(cur.score)}</span> after later changes</span>` : ""}</p>` : "";\n'
     '  return `${banner}<button type="button" data-act="home" class="text-sm font-medium text-brand-700 hover:underline">← Households</button>\n'
     '  <section class="${CARD} mt-3">\n'
     '    <div class="flex flex-wrap items-center gap-5">\n'
@@ -990,11 +1130,28 @@ PAGE_HTML = "".join([
     '    <div class="mt-5 flex flex-wrap gap-2">\n'
     '      ${h.files.report ? `<a class="${PRIMARY}" href="${fileUrl(h.slug, "latest-report.html")}" target="_blank" rel="noopener">Open the full report</a>` : ""}\n'
     '      ${h.files.fridge ? `<a class="${SECOND}" href="${fileUrl(h.slug, "fridge-sheet.html")}" target="_blank" rel="noopener">Fridge sheet</a>` : ""}\n'
+    '      ${h.files.guides ? `<a class="${SECOND}" href="${fileUrl(h.slug, "fix-guides.html")}" target="_blank" rel="noopener">Fix guides</a>` : ""}\n'
+    '      ${h.files.share ? `<button type="button" class="${SECOND}" data-act="share" aria-expanded="${!!S.shareOpen}">Share…</button>` : ""}\n'
     '      ${h.files.ics ? `<a class="${SECOND}" href="${fileUrl(h.slug, "next-checkup.ics")}" download="next-checkup.ics">Calendar reminder</a>` : ""}\n'
     '      <button type="button" class="${SECOND}" data-act="rooms">Rooms &amp; map</button>\n'
     '      <button type="button" class="${SECOND}" data-act="again" data-slug="${esc(h.slug)}">Check again</button>\n'
     '    </div>\n'
     '  </section>\n'
+    '  ${h.unknown && h.unknown.length ? `<details class="${CARD} mt-6" ${S.openUnknown ? "open" : ""} data-remember="openUnknown">\n'
+    '    <summary class="font-semibold">Devices not identified yet (${h.unknown.length})</summary>\n'
+    '    <p class="mt-2 text-sm text-slate-600">Use <b class="font-medium">Find it</b> to track one down by switching things off one at a time, then name it. Names are remembered and the report updates.</p>\n'
+    '    <ul class="mt-2 divide-y divide-slate-100">${h.unknown.map((d) => `<li class="flex flex-wrap items-center gap-3 py-3">\n'
+    '      <div class="min-w-0 flex-1"><p class="font-medium"><span aria-hidden="true">${esc(d.icon)}</span> ${esc(d.category)} <span class="font-mono text-sm font-normal text-slate-500">${esc(d.ip)}</span></p>\n'
+    '        <p class="truncate text-sm text-slate-500">${esc(d.hint)}</p></div>\n'
+    '      <button type="button" class="${QUIET}" data-act="find" data-ip="${esc(d.ip)}" data-slug="${esc(h.slug)}">Find it</button></li>`).join("")}</ul></details>` : ""}\n'
+    '  ${S.shareOpen && h.files.share ? `<section class="${CARD} mt-4 border-l-4 border-brand-600">\n'
+    '    <h2 class="font-semibold">Share with family</h2>\n'
+    '    <p class="mt-1 text-sm text-slate-600">A copy of the report made for sending: device hardware (MAC) addresses, the home\'s internet address, its IPv6 addresses and neighbours\' Wi-Fi names are left out, and the fix guides are included. It\'s a single file that opens in any web browser.</p>\n'
+    '    <div class="mt-4 flex flex-wrap gap-2">\n'
+    '      <a class="${PRIMARY}" href="${fileUrl(h.slug, "share-report.html")}&download=1">Download a copy to send</a>\n'
+    '      <a class="${SECOND}" href="${fileUrl(h.slug, "share-report.html")}#print" target="_blank" rel="noopener">Save as PDF</a>\n'
+    '      <a class="${SECOND}" href="${fileUrl(h.slug, "share-report.html")}" target="_blank" rel="noopener">Preview</a></div>\n'
+    '    <p class="mt-3 text-xs text-slate-500">Save as PDF opens the print window: choose <b>Save as PDF</b> (or Microsoft Print to PDF) as the printer. The copy also lives in the household folder as share-report.html.</p></section>` : ""}\n'
     '  <h2 class="mt-10 text-lg font-semibold">To-do list</h2>\n'
     '  <p class="text-sm text-slate-600">Mark things as they\'re done; the next scan confirms them. The report and fridge sheet update straight away.</p>\n'
     '  ${active.length ? tiers : `<p class="mt-4 rounded-xl bg-emerald-50 p-4 text-sm text-emerald-900 ring-1 ring-emerald-200">Nothing left open. Nice work.</p>`}\n'
@@ -1028,6 +1185,7 @@ PAGE_HTML = "".join([
     '    ${i.detail ? `<p class="mt-1 line-clamp-3 text-sm text-slate-600">${esc(i.detail)}</p>` : ""}\n'
     '    ${i.fix && i.fix.length ? `<details class="mt-2"><summary class="text-sm font-medium text-brand-700">How to fix it</summary>\n'
     '      <ol class="mt-2 list-decimal space-y-1 pl-5 text-sm text-slate-700">${i.fix.map((f) => `<li>${esc(f)}</li>`).join("")}</ol></details>` : ""}\n'
+    '    ${i.guide && S.hh.files.guides ? `<a class="mt-2 inline-flex items-center gap-1 text-sm font-medium text-brand-700 hover:underline" href="${fileUrl(S.hh.slug, "fix-guides.html")}#${esc(i.guide)}" target="_blank" rel="noopener">📘 Step-by-step guide: ${esc((S.hh.guide_titles || {})[i.guide] || "")}</a>` : ""}\n'
     '    ${i.accepted_reason ? `<p class="mt-2 text-sm text-slate-600">Reason: ${esc(i.accepted_reason)}</p>` : ""}\n'
     '    ${hist ? `<ul class="mt-2 space-y-0.5 text-xs text-slate-500">${hist}</ul>` : ""}\n'
     '    ${editing ? form : `<div class="mt-3 flex flex-wrap gap-2">${actions}\n'
@@ -1041,6 +1199,105 @@ PAGE_HTML = "".join([
     '  <div class="mt-5 space-y-6">${walkPanel(S.w)}${placePanel(S.w, S.hh.devices)}</div>\n'
     '  <div class="mt-6 flex gap-3"><button type="button" class="${PRIMARY}" data-act="save-rooms" ${S.busy ? "disabled" : ""}>${S.busy ? spinner() + " Saving…" : "Save and update the report"}</button>\n'
     '    <button type="button" class="${SECOND}" data-act="open-hh" data-slug="${esc(S.hh.slug)}">Cancel</button></div>`;\n'
+    '\n'
+    '// --------------------------------------------------------- find this device\n'
+    'function findStatus() {\n'
+    '  const f = S.find, v = f.view || { state: "checking", checks: [], events: [], running: true };\n'
+    '  const secs = (n) => n < 60 ? `${n} s` : `${Math.floor(n / 60)} min ${n % 60} s`;\n'
+    '  const clock = (n) => `${Math.floor(n / 60)}:${String(n % 60).padStart(2, "0")}`;\n'
+    '  let badge, say;\n'
+    '  if (!v.running && v.state !== "checking") {\n'
+    '    badge = pill("Paused", "bg-slate-100 text-slate-600 ring-slate-200");\n'
+    '    say = `Stopped watching. <button type="button" class="font-medium text-brand-700 underline" data-act="find-restart">Start again</button>`;\n'
+    '  } else if (v.state === "online") {\n'
+    '    badge = `<span class="inline-flex items-center gap-2 rounded-full bg-emerald-50 px-3 py-1 text-sm font-semibold text-emerald-800 ring-1 ring-emerald-200"><span class="size-2.5 rounded-full bg-emerald-600"></span>Answering</span>`;\n'
+    '    say = v.events.length ? "It\'s answering again. If that happened when you switched something back on, that\'s the one." : "It\'s on and answering. Now switch things off one at a time.";\n'
+    '  } else if (v.state === "offline") {\n'
+    '    badge = `<span class="inline-flex items-center gap-2 rounded-full bg-red-50 px-3 py-1 text-sm font-semibold text-critical ring-1 ring-red-200"><span class="size-2.5 rounded-full bg-critical"></span>Not answering for ${secs(v.for)}</span>`;\n'
+    '    say = v.events.length ? "It went quiet. If you just switched something off, that\'s probably it: switch it back on to make sure it starts answering again (give it up to a minute)."\n'
+    '      : "It isn\'t answering. It may already be off, unplugged or asleep. Phones and some battery gadgets go quiet on their own.";\n'
+    '  } else {\n'
+    '    badge = `<span class="inline-flex items-center gap-2 rounded-full bg-slate-100 px-3 py-1 text-sm font-semibold text-slate-700 ring-1 ring-slate-200">${spinner()}Checking…</span>`;\n'
+    '    say = "Checking whether it\'s answering…";\n'
+    '  }\n'
+    '  const bars = v.checks.map((ok) => `<span class="h-6 w-1.5 flex-none rounded-sm ${ok ? "bg-emerald-600" : "bg-critical"}"></span>`).join("");\n'
+    '  const ev = v.events.slice().reverse().map((e) => `<li><span class="tabular-nums text-slate-500">${clock(e.at)}</span> ${e.state === "offline" ? "stopped answering" : "answering again"}</li>`).join("");\n'
+    '  return `<div class="flex flex-wrap items-center gap-3">${badge}<span class="text-xs text-slate-500">watching for ${clock(v.elapsed || 0)}</span></div>\n'
+    '    <p class="mt-3 text-sm text-slate-700">${say}</p>\n'
+    '    <div class="mt-3"><div class="flex h-6 items-end justify-end gap-0.5 overflow-hidden rounded bg-slate-50 px-1" aria-hidden="true">${bars}</div>\n'
+    '      <p class="mt-1 flex flex-wrap gap-x-4 text-xs text-slate-500"><span>One bar per check, newest on the right:</span>\n'
+    '        <span class="inline-flex items-center gap-1"><span class="size-2 rounded-sm bg-emerald-600"></span>answered</span>\n'
+    '        <span class="inline-flex items-center gap-1"><span class="size-2 rounded-sm bg-critical"></span>no answer</span></p></div>\n'
+    '    ${ev ? `<ul class="mt-3 space-y-0.5 text-sm">${ev}</ul>` : ""}`;\n'
+    '}\n'
+    '\n'
+    'function renderFind() {\n'
+    '  const m = document.getElementById("modal");\n'
+    '  const f = S.find;\n'
+    '  if (!f) { m.innerHTML = ""; return; }\n'
+    '  m.innerHTML = `<div class="fixed inset-0 z-40 flex items-end justify-center bg-slate-900/40 p-4 sm:items-center" data-act="find-close-bg">\n'
+    '    <div class="max-h-[92vh] w-full max-w-lg overflow-y-auto rounded-2xl bg-white p-6 shadow-xl" role="dialog" aria-modal="true" aria-labelledby="findtitle">\n'
+    '      <div class="flex items-start justify-between gap-4">\n'
+    '        <div class="min-w-0"><h2 id="findtitle" class="text-lg font-semibold">Find this device</h2>\n'
+    '          <p class="truncate text-sm text-slate-500">${esc(f.label)} · <span class="font-mono">${esc(f.ip)}</span>${f.hint ? " · " + esc(f.hint) : ""}</p></div>\n'
+    '        <button type="button" class="rounded p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700" data-act="find-close" aria-label="Close">✕</button>\n'
+    '      </div>\n'
+    '      <div id="findstatus" class="mt-5" aria-live="polite">${findStatus()}</div>\n'
+    '      <details class="mt-4 rounded-lg bg-slate-50 p-3 text-sm ring-1 ring-slate-200"><summary class="font-medium text-slate-700">How it works</summary>\n'
+    '        <ol class="mt-2 list-decimal space-y-1 pl-5 text-slate-600">\n'
+    '          <li>Leave this window open; this computer checks the device every couple of seconds.</li>\n'
+    '          <li>Switch off or unplug smart gadgets one at a time, waiting about 20 seconds after each.</li>\n'
+    "          <li>When it says <b>Not answering</b> straight after one, that's it. Switch it back on to be sure.</li>\n"
+    "          <li>Give it a name below, and the room it's in.</li></ol></details>\n"
+    '      <div class="mt-5 grid gap-3 sm:grid-cols-2">\n'
+    '        <div><label for="fname" class="${LABEL}">What is it?</label><input id="fname" class="${INPUT} mt-1.5" data-fd="name" value="${esc(f.name || "")}" placeholder="e.g. Kasa plug, lamp"></div>\n'
+    '        <div><label for="froom" class="${LABEL}">Which room?</label><input id="froom" class="${INPUT} mt-1.5" list="roomlist" data-fd="room" value="${esc(f.room || "")}" placeholder="Optional"></div>\n'
+    '      </div>\n'
+    '      <div class="mt-5 flex flex-wrap gap-2">\n'
+    '        <button type="button" class="${PRIMARY}" data-act="find-save" ${f.saving ? "disabled" : ""}>${f.saving ? spinner() + " Saving…" : "Save"}</button>\n'
+    '        <button type="button" class="${SECOND}" data-act="find-close">Close</button></div>\n'
+    '    </div></div>`;\n'
+    '}\n'
+    '\n'
+    'async function findPoll() {\n'
+    '  const f = S.find;\n'
+    '  if (!f) return;\n'
+    '  try {\n'
+    '    f.view = await api("/api/find");\n'
+    '    const box = document.getElementById("findstatus");\n'
+    '    if (box) box.innerHTML = findStatus();\n'
+    '  } catch (e) { /* keep trying; the program may be busy */ }\n'
+    '  if (S.find === f && f.view && f.view.running !== false) f.timer = setTimeout(findPoll, 1000);\n'
+    '}\n'
+    '\n'
+    'async function findOpen(ip, slug) {\n'
+    '  const list = slug ? (S.hh && S.hh.unknown) || [] : (S.review && S.review.unknown) || [];\n'
+    '  const d = list.find((x) => x.ip === ip) || { ip };\n'
+    '  if (S.find) await findClose(true);\n'
+    '  const store = slug ? null : S.w;\n'
+    '  if (!document.getElementById("roomlist").options.length) fillRoomList({ rooms: [], layout: (S.hh && S.hh.room_layout) || {}, placed: {} });\n'
+    '  S.find = { ip, slug: slug || null, key: d.key, label: d.category || "Device", hint: d.hint === "no clues" ? "" : d.hint,\n'
+    '    name: store ? store.labels[ip] || "" : "", room: store && d.key ? store.placed[d.key] || "" : "", view: null };\n'
+    '  renderFind();\n'
+    '  S.find.view = await api("/api/find/start", { ip, slug: slug || undefined });\n'
+    '  renderFind();\n'
+    '  S.find.timer = setTimeout(findPoll, 1000);\n'
+    '  const n = document.getElementById("fname"); if (n) n.focus();\n'
+    '}\n'
+    '\n'
+    'async function findClose(quiet) {\n'
+    '  const f = S.find;\n'
+    '  if (!f) return;\n'
+    '  clearTimeout(f.timer);\n'
+    '  S.find = null;\n'
+    '  renderFind();\n'
+    '  try { await api("/api/find/stop", {}); } catch (e) { /* closed already */ }\n'
+    '  if (!quiet) { const b = app.querySelector(`[data-act="find"][data-ip="${CSS.escape(f.ip)}"]`); if (b) b.focus(); }\n'
+    '}\n'
+    '\n'
+    'document.addEventListener("input", (e) => { if (S.find && e.target.dataset.fd) S.find[e.target.dataset.fd] = e.target.value; });\n'
+    'document.addEventListener("keydown", (e) => { if (e.key === "Escape" && S.find) findClose(); });\n'
+    'document.addEventListener("toggle", (e) => { const k = e.target.dataset && e.target.dataset.remember; if (k) S[k] = e.target.open; }, true);\n'
     '\n'
     '// ------------------------------------------------------------------ actions\n'
     'function newForm(prefill) {\n'
@@ -1064,7 +1321,7 @@ PAGE_HTML = "".join([
     '  return w;\n'
     '}\n'
     '\n'
-    'async function refreshState() { S.st = await api("/api/state"); document.getElementById("ver").textContent = "Version " + S.st.version; }\n'
+    'async function refreshState() { S.st = await api("/api/state"); document.getElementById("ver").textContent = " · v" + S.st.version; }\n'
     '\n'
     'async function openHousehold(slug, banner) {\n'
     '  S.hh = await api("/api/household/" + encodeURIComponent(slug));\n'
@@ -1245,6 +1502,26 @@ PAGE_HTML = "".join([
     '    });\n'
     '  },\n'
     '  edit(el) { S.edit = { key: el.dataset.key, action: el.dataset.action }; render(); },\n'
+    '  share() { S.shareOpen = !S.shareOpen; render(); },\n'
+    '  find(el) { return findOpen(el.dataset.ip, el.dataset.slug); },\n'
+    '  "find-close"() { return findClose(); },\n'
+    '  "find-close-bg"(el, e) { if (e.target === el) return findClose(); },\n'
+    '  async "find-restart"() { const f = S.find; f.view = await api("/api/find/start", { ip: f.ip, slug: f.slug || undefined }); renderFind(); f.timer = setTimeout(findPoll, 1000); },\n'
+    '  async "find-save"() {\n'
+    '    const f = S.find, name = (f.name || "").trim(), room = (f.room || "").trim();\n'
+    '    if (!name && !room) { toast("Type what it is, or which room it\'s in.", "error"); return; }\n'
+    '    if (!f.slug) {  // during a check-up: goes in with the rest of the answers\n'
+    '      if (name) S.w.labels[f.ip] = name;\n'
+    '      if (room && f.key) S.w.placed[f.key] = room;\n'
+    '      await findClose(true); render(); toast("Saved. It goes into the report when you finish.");\n'
+    '      return;\n'
+    '    }\n'
+    '    f.saving = true; renderFind();\n'
+    '    try {\n'
+    '      S.hh = await api(`/api/household/${encodeURIComponent(f.slug)}/device`, { ip: f.ip, label: name, room });\n'
+    '      await findClose(true); render(); toast("Saved. The report is updated.");\n'
+    '    } catch (e) { f.saving = false; renderFind(); toast(e.message, "error"); }\n'
+    '  },\n'
     '  "edit-cancel"() { S.edit = null; render(); },\n'
     '  reopen(el) { track(el.dataset.key, "r", ""); },\n'
     '  rooms() {\n'
@@ -1264,6 +1541,7 @@ PAGE_HTML = "".join([
     'document.addEventListener("click", (e) => {\n'
     '  const el = e.target.closest("[data-act]");\n'
     '  if (!el || el.disabled) return;\n'
+    '  if (el.dataset.act === "find-close-bg" && e.target !== el) return;  // a click inside the pop-up, not on the backdrop\n'
     '  const fn = ACT[el.dataset.act];\n'
     '  if (!fn) return;\n'
     '  e.preventDefault();\n'

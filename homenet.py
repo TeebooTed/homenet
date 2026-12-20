@@ -61,7 +61,7 @@ def brand_header(title, tagline="Home network check-up"):
             f"<div><h1>{html.escape(title)}</h1><div class='by'>{html.escape(tagline)} · a project of nDessk</div></div></div>")
 
 
-VERSION = "3.2.1"
+VERSION = "3.3"
 SYSTEM = platform.system()  # 'Linux', 'Darwin', 'Windows'
 
 # Ports worth knowing about on a home network, and why.
@@ -309,6 +309,22 @@ def tcp_alive(ip):
 
 def is_alive(ip):
     return ping(ip) or tcp_alive(ip)
+
+
+def answers_now(ip, ports=(), timeout=1.0):
+    """Is the device there right now? One ping and a few TCP knocks at the same time, so a check takes about a
+    second. Any answer counts, even a refused connection; a device that is off or unplugged gives none."""
+    def knock(port):
+        try:
+            with socket.create_connection((ip, port), timeout=timeout):
+                return True
+        except ConnectionRefusedError:
+            return True
+        except OSError:
+            return False
+    knocks = list(dict.fromkeys([int(p) for p in list(ports)[:4]] + [80, 443, 62078, 8080]))
+    with cf.ThreadPoolExecutor(len(knocks) + 1) as ex:
+        return any(ex.map(lambda f: f(), [lambda: ping(ip)] + [lambda p=p: knock(p) for p in knocks]))
 
 
 def arp_table():
@@ -3265,6 +3281,272 @@ def plain_words(f):
     return fix, (f["detail"].split(". ")[0].rstrip(".") + ".")[:160]
 
 
+# ================================================================ fix guides
+# Plain-language walkthroughs for the five most common fixes, with simple drawings (not screenshots, so they fit any
+# brand). Each guide fills in what the check-up knows: the router's brand and address, the cameras it found, the
+# gadgets to move. Written to fix-guides.html in the household folder; the shareable report carries them inline.
+_INK, _BLUE, _PALE, _LINE, _OK, _BAD = "#1d2330", "#2a64b8", "#eef4fc", "#c9ced8", "#1f8a4c", "#c0262d"
+
+
+def _svg(body, w=260, h=130):
+    return (f"<svg class='pic' viewBox='0 0 {w} {h}' role='img' xmlns='http://www.w3.org/2000/svg' "
+            f"font-family='-apple-system,Segoe UI,Roboto,sans-serif'>{body}</svg>")
+
+
+def _router_box(x, y, label=True):
+    return (f"<rect x='{x}' y='{y}' width='110' height='42' rx='8' fill='#fff' stroke='{_INK}' stroke-width='2.5'/>"
+            f"<line x1='{x + 22}' y1='{y}' x2='{x + 14}' y2='{y - 22}' stroke='{_INK}' stroke-width='3' stroke-linecap='round'/>"
+            f"<line x1='{x + 88}' y1='{y}' x2='{x + 96}' y2='{y - 22}' stroke='{_INK}' stroke-width='3' stroke-linecap='round'/>"
+            + "".join(f"<circle cx='{x + 20 + i * 14}' cy='{y + 21}' r='3.5' fill='{_OK}'/>" for i in range(4))
+            + (f"<text x='{x + 98}' y='{y + 25}' font-size='9' text-anchor='end' fill='{_INK}'>router</text>" if label else ""))
+
+
+PIC = {
+    "sticker": _svg(
+        _router_box(18, 48, False) +
+        f"<rect x='140' y='14' width='108' height='104' rx='8' fill='#fff' stroke='{_LINE}' stroke-width='2'/>"
+        f"<text x='150' y='34' font-size='10' font-weight='700' fill='{_INK}'>Label underneath</text>"
+        f"<text x='150' y='54' font-size='9' fill='#667085'>Wi-Fi name: …</text>"
+        f"<text x='150' y='70' font-size='9' fill='#667085'>Wi-Fi password: …</text>"
+        f"<rect x='145' y='80' width='98' height='30' rx='5' fill='{_PALE}' stroke='{_BLUE}' stroke-width='2'/>"
+        f"<text x='150' y='93' font-size='9' font-weight='700' fill='{_BLUE}'>Admin / router login</text>"
+        f"<text x='150' y='105' font-size='9' fill='{_BLUE}'>password: admin1234</text>"
+        f"<path d='M128 74 Q134 86 142 92' fill='none' stroke='{_BLUE}' stroke-width='2' marker-end='url(#a)'/>"
+        f"<defs><marker id='a' viewBox='0 0 10 10' refX='8' refY='5' markerWidth='6' markerHeight='6' orient='auto'>"
+        f"<path d='M0 0L10 5L0 10z' fill='{_BLUE}'/></marker></defs>"),
+    "browser": _svg(
+        f"<rect x='10' y='12' width='240' height='106' rx='10' fill='#fff' stroke='{_INK}' stroke-width='2.5'/>"
+        f"<line x1='10' y1='34' x2='250' y2='34' stroke='{_LINE}' stroke-width='2'/>"
+        + "".join(f"<circle cx='{24 + i * 12}' cy='23' r='3.5' fill='{_LINE}'/>" for i in range(3)) +
+        f"<rect x='62' y='16' width='176' height='14' rx='7' fill='{_PALE}' stroke='{_BLUE}' stroke-width='1.5'/>"
+        f"<text x='72' y='27' font-size='10' fill='{_BLUE}' font-family='ui-monospace,Menlo,monospace'>{{gw}}</text>"
+        f"<text x='130' y='60' font-size='11' font-weight='700' fill='{_INK}' text-anchor='middle'>Router login</text>"
+        f"<rect x='70' y='68' width='120' height='16' rx='4' fill='#fff' stroke='{_LINE}' stroke-width='1.5'/>"
+        f"<text x='76' y='80' font-size='9' fill='#667085'>••••••••</text>"
+        f"<rect x='100' y='90' width='60' height='18' rx='5' fill='{_BLUE}'/>"
+        f"<text x='130' y='103' font-size='10' font-weight='700' fill='#fff' text-anchor='middle'>Sign in</text>"),
+    "newpass": _svg(
+        f"<rect x='20' y='30' width='220' height='30' rx='6' fill='#fff' stroke='{_BLUE}' stroke-width='2'/>"
+        f"<text x='30' y='50' font-size='12' fill='{_INK}' font-family='ui-monospace,Menlo,monospace'>maple-river-lantern-42</text>"
+        f"<text x='20' y='22' font-size='10' font-weight='700' fill='{_INK}'>New admin password</text>"
+        f"<rect x='20' y='74' width='220' height='42' rx='6' fill='{_PALE}'/>"
+        f"<text x='30' y='92' font-size='10' fill='{_INK}'>Three or four random words, plus a number.</text>"
+        f"<text x='30' y='107' font-size='10' fill='{_INK}'>Long beats complicated, and it's easier to type.</text>"),
+    "update": _svg(
+        _router_box(16, 50) +
+        f"<rect x='144' y='30' width='104' height='16' rx='8' fill='{_PALE}' stroke='{_BLUE}' stroke-width='1.5'/>"
+        f"<rect x='146' y='32' width='62' height='12' rx='6' fill='{_BLUE}'/>"
+        f"<text x='196' y='24' font-size='10' font-weight='700' fill='{_INK}' text-anchor='middle'>Updating… 60%</text>"
+        f"<g transform='translate(170 62)'><rect x='0' y='12' width='30' height='22' rx='4' fill='#fff' stroke='{_INK}' stroke-width='2'/>"
+        f"<line x1='9' y1='0' x2='9' y2='12' stroke='{_INK}' stroke-width='3'/><line x1='21' y1='0' x2='21' y2='12' stroke='{_INK}' stroke-width='3'/>"
+        f"<line x1='15' y1='34' x2='15' y2='50' stroke='{_INK}' stroke-width='3'/>"
+        f"<circle cx='15' cy='23' r='26' fill='none' stroke='{_BAD}' stroke-width='3'/>"
+        f"<line x1='-3' y1='5' x2='33' y2='41' stroke='{_BAD}' stroke-width='3'/></g>"
+        f"<text x='240' y='124' font-size='9' fill='{_BAD}' text-anchor='end' font-weight='700'>don't unplug it</text>"),
+    "guest": _svg(
+        f"<rect x='8' y='10' width='116' height='110' rx='10' fill='{_PALE}' stroke='{_BLUE}' stroke-width='2'/>"
+        f"<text x='66' y='28' font-size='10' font-weight='700' fill='{_BLUE}' text-anchor='middle'>Main Wi-Fi</text>"
+        f"<text x='66' y='60' font-size='22' text-anchor='middle'>💻 📱</text>"
+        f"<text x='66' y='90' font-size='9' fill='{_INK}' text-anchor='middle'>computers, phones,</text>"
+        f"<text x='66' y='102' font-size='9' fill='{_INK}' text-anchor='middle'>tablets, printer</text>"
+        f"<rect x='136' y='10' width='116' height='110' rx='10' fill='#fff7ed' stroke='#c2410c' stroke-width='2'/>"
+        f"<text x='194' y='28' font-size='10' font-weight='700' fill='#c2410c' text-anchor='middle'>Guest Wi-Fi</text>"
+        f"<text x='194' y='60' font-size='22' text-anchor='middle'>🎥 💡 📺</text>"
+        f"<text x='194' y='90' font-size='9' fill='{_INK}' text-anchor='middle'>cameras, plugs, TVs,</text>"
+        f"<text x='194' y='102' font-size='9' fill='{_INK}' text-anchor='middle'>visitors</text>"
+        f"<line x1='130' y1='14' x2='130' y2='116' stroke='{_INK}' stroke-width='4' stroke-dasharray='6 4'/>"),
+    "camera": _svg(
+        f"<g transform='translate(40 30)'><rect x='0' y='10' width='86' height='52' rx='12' fill='#fff' stroke='{_INK}' stroke-width='2.5'/>"
+        f"<circle cx='43' cy='36' r='18' fill='{_PALE}' stroke='{_INK}' stroke-width='2.5'/><circle cx='43' cy='36' r='7' fill='{_INK}'/>"
+        f"<rect x='34' y='62' width='18' height='18' fill='{_INK}'/></g>"
+        f"<g transform='translate(160 40)'><path d='M12 26V16a16 16 0 0 1 32 0v10' fill='none' stroke='{_OK}' stroke-width='5'/>"
+        f"<rect x='2' y='26' width='52' height='40' rx='8' fill='{_OK}'/><circle cx='28' cy='44' r='5' fill='#fff'/>"
+        f"<rect x='26' y='46' width='4' height='10' fill='#fff'/></g>"),
+    "code": _svg(
+        f"<rect x='88' y='6' width='84' height='118' rx='14' fill='#fff' stroke='{_INK}' stroke-width='2.5'/>"
+        f"<rect x='96' y='18' width='68' height='90' rx='4' fill='{_PALE}'/>"
+        f"<text x='130' y='44' font-size='9' fill='{_INK}' text-anchor='middle'>Your sign-in code</text>"
+        f"<text x='130' y='70' font-size='17' font-weight='800' fill='{_BLUE}' text-anchor='middle' letter-spacing='1'>482 913</text>"
+        f"<text x='130' y='92' font-size='8' fill='#667085' text-anchor='middle'>never share it</text>"
+        f"<text x='40' y='62' font-size='9' fill='{_INK}' text-anchor='middle'>password</text>"
+        f"<text x='40' y='76' font-size='16' text-anchor='middle'>🔑</text>"
+        f"<text x='72' y='72' font-size='16' fill='{_INK}' text-anchor='middle'>+</text>"
+        f"<text x='220' y='62' font-size='9' fill='{_INK}' text-anchor='middle'>= only you</text>"
+        f"<text x='220' y='80' font-size='16' text-anchor='middle'>✅</text>"),
+}
+
+TWO_FACTOR_PLACES = [
+    ("Gmail / Google", "myaccount.google.com → Security → 2-Step Verification"),
+    ("Outlook / Hotmail / Microsoft", "account.microsoft.com → Security → Two-step verification (under 'Advanced security options' on some accounts)"),
+    ("iCloud / Apple Account", "On an iPhone: Settings → your name → Sign-In & Security → Two-Factor Authentication"),
+    ("Yahoo", "Account info → Account security → 2-step verification"),
+    ("Ring", "Ring app → menu → Control Center → Two-Step Verification"),
+    ("Nest / Google Home", "Uses the Google account: turn on 2-Step Verification for it"),
+    ("Wyze", "Wyze app → Account → Security → Two-Factor Authentication"),
+    ("Amazon / Alexa", "amazon.com → Account → Login & security → 2-step verification"),
+]
+
+
+def guide_for(f, data):
+    """Which fix guide helps with this to-do item, if any."""
+    k = finding_key(f)
+    if k == "answer:router_pw_changed" or k == "guest:admin":
+        return "router-password"
+    if k in ("answer:router_auto_update", "answer:router_age_ok", "router:kev"):
+        return "firmware"
+    if k in ("answer:guest_network", "iot:shared") or k.startswith("guest:"):
+        return "guest-network"
+    if k in ("answer:mfa_email", "answer:iot_accounts_mfa"):
+        return "two-factor"
+    if k.startswith("dev:") and f.get("device"):
+        d = next((x for x in data.get("devices", []) if x["ip"] == f["device"]), None)
+        cat = ((d or {}).get("class") or (classify(d) if d else {})).get("category")
+        if f["device"] == data.get("gateway"):
+            return "firmware"
+        if cat in ("camera", "dvr"):
+            return "camera-passwords"
+    return None
+
+
+GUIDE_TITLES = {"router-password": "Change the router's admin password", "firmware": "Update the router's software",
+                "guest-network": "Put gadgets on a guest Wi-Fi", "camera-passwords": "Lock down the cameras",
+                "two-factor": "Turn on two-step sign-in"}
+
+
+def guides_html(data, findings, link_prefix="fix-guides.html#"):
+    """The five guides as HTML sections (no page wrapper), the ones on this home's to-do list first."""
+    e = html.escape
+    brand, guide = router_brand(data)
+    gw = data.get("gateway") or "192.168.1.1"
+    how = lambda setting: router_how(setting, data, brand, guide)
+    needed = {}
+    for f in findings:
+        g = guide_for(f, data)
+        if g:
+            needed.setdefault(g, []).append(f["title"])
+    cams = [d for d in data.get("devices", []) if (d.get("class") or {}).get("category") in ("camera", "dvr")]
+    plan = data.get("_plan") or {}
+    movers = [r for r in plan.get("rows", []) if r.get("dest") == "iot"]
+    ssid = (data.get("wifi") or {}).get("ssid") or "your Wi-Fi"
+    tip = "<p class='tip'>Menus differ between models and change with updates. If a step doesn't match, look for a similarly named item, or search the web for your router model plus the setting's name.</p>"
+    step = lambda n, text, pic=None: (f"<li><div class='st'><span class='num'>{n}</span><div>{text}</div></div>"
+                                      + (f"<div class='picbox'>{pic}</div>" if pic else "") + "</li>")
+    sections = {}
+
+    sections["router-password"] = (
+        "<p class='why'>The router is the front door to everything on the Wi-Fi. If its settings are still protected by the "
+        "password printed on it (or 'admin'), anyone on the Wi-Fi, or a hacked gadget, could change them: send you to fake "
+        "websites, turn off protections, or let others in. This is <b>not</b> the Wi-Fi password; nobody else needs this one.</p>"
+        "<p class='meta'>⏱ About 10 minutes · You need: a computer or phone on the Wi-Fi, and the current router password</p><ol>"
+        + step(1, "Find the router's current <b>admin</b> (login) password. It's usually on the label underneath, separate from the Wi-Fi password.", PIC["sticker"])
+        + step(2, f"Open the router's settings. {e(how('admin'))}", PIC["browser"].replace("{gw}", e(gw)))
+        + step(3, f"Sign in, then find the admin password setting. {e(how('admin_password'))}")
+        + step(4, "Choose a new password: three or four random words and a number. Save it in your password manager, or write "
+                  "it on paper kept with the router (not on the router).", PIC["newpass"])
+        + step(5, "Save. The router may sign you out: sign in again with the new password to check it worked.")
+        + "</ol>" + tip)
+
+    sections["firmware"] = (
+        "<p class='why'>Router makers fix security holes with software updates (\"firmware\"). An out-of-date router is one of "
+        "the most common ways homes get attacked, and it's an easy fix.</p>"
+        "<p class='meta'>⏱ 10–20 minutes, mostly waiting · Best done when nobody needs the internet</p><ol>"
+        + step(1, f"Open the router's settings and sign in. {e(how('admin'))}")
+        + step(2, f"Find the update page. {e(how('firmware'))}")
+        + step(3, "Choose <b>Check for updates</b>. If one is found, start it.")
+        + step(4, "Wait. The internet goes off for a few minutes and the lights may blink. <b>Don't unplug or restart the "
+                  "router</b> until it's finished.", PIC["update"])
+        + step(5, "Turn on <b>automatic updates</b> if there's a switch for it, so this happens by itself from now on.")
+        + step(6, "If the router says it hasn't had an update in years, or the maker no longer supports it, it's time to "
+                  "replace it. Most routers get updates for about 5 years.")
+        + "</ol>" + tip)
+
+    move_list = ""
+    if movers:
+        move_list = ("<p><b>Gadgets the check-up suggests moving:</b></p><ul class='cols2'>" +
+                     "".join(f"<li>{e(r['icon'])} {e(r['display'])}</li>" for r in movers[:16]) + "</ul>")
+    sections["guest-network"] = (
+        "<p class='why'>Cheap smart gadgets are the easiest things on a home network to hack. A separate guest Wi-Fi for them "
+        "(and for visitors) means a hacked plug or camera can't reach the family's computers and phones.</p>"
+        "<p class='meta'>⏱ 15 minutes to set up, then a few minutes per gadget</p><ol>"
+        + step(1, f"Open the router's settings and sign in. {e(how('admin'))}")
+        + step(2, f"Turn on the guest network. {e(how('guest'))}", PIC["guest"])
+        + step(3, f"Give it its own name and password, e.g. <b>{e(ssid)}-Gadgets</b>. Most gadgets only use 2.4 GHz, so make "
+                  "sure that band is on.")
+        + step(4, "Make sure guests <b>can't reach the local network</b>: the setting is often called 'Allow guests to see "
+                  "each other and access my local network' (turn it <b>off</b>) or 'Isolation' (turn it <b>on</b>).")
+        + step(5, "Move gadgets one at a time: in each gadget's app, look for 'Change Wi-Fi network'. If there isn't one, "
+                  "remove the gadget in the app and set it up again while your phone is on the guest Wi-Fi. Keep computers, "
+                  "phones and the printer on the main Wi-Fi.")
+        + step(6, "At the next check-up, Homenet tests that the guest Wi-Fi really is separated.")
+        + "</ol>" + move_list + tip)
+
+    cam_list = ""
+    if cams:
+        cam_list = ("<p><b>Cameras and recorders found:</b></p><ul>" +
+                    "".join(f"<li>{e((d.get('class') or {}).get('icon') or '🎥')} {e(d.get('display') or d['ip'])}</li>" for d in cams[:10]) + "</ul>")
+    sections["camera-passwords"] = (
+        "<p class='why'>Cameras see inside and around the home, so they're the gadgets attackers want most. Many cheaper "
+        "models ship with no password, or one that's the same on every camera.</p>"
+        "<p class='meta'>⏱ About 10 minutes per camera · You need: the camera's app and its account</p><ol>"
+        + step(1, "Open the camera's app (Ring, Wyze, Reolink, Eufy, Hik-Connect…) and give the <b>account</b> a strong password "
+                  "you don't use anywhere else.", PIC["camera"])
+        + step(2, "Turn on two-step sign-in for the account (see the next guide).")
+        + step(3, "In the camera's own settings, set a <b>device password</b>. If there's an option like 'RTSP', 'ONVIF' or "
+                  "'local streaming' that nobody uses, turn it off.")
+        + step(4, "Update the camera: look for 'Firmware' or 'Device info' in the app, and turn on automatic updates if offered.")
+        + step(5, "Check who the camera is shared with (often 'Shared users' or 'Members') and remove anyone who shouldn't see it.")
+        + step(6, "Very old or no-name cameras that can't be updated are best replaced, or at least moved to the guest Wi-Fi.")
+        + "</ol>" + cam_list)
+
+    places = "".join(f"<tr><td><b>{e(a)}</b></td><td>{e(b)}</td></tr>" for a, b in TWO_FACTOR_PLACES)
+    sections["two-factor"] = (
+        "<p class='why'>With two-step sign-in, a stolen password isn't enough: signing in on a new device also needs a code "
+        "from your phone. Email comes first, because whoever controls your email can reset every other password.</p>"
+        "<p class='meta'>⏱ 5 minutes per account · You need: your phone</p><ol>"
+        + step(1, "Start with the main email accounts, then the camera and smart-home apps.", PIC["code"])
+        + step(2, "Open the account's security settings and turn on two-step sign-in (where to find it is below).")
+        + step(3, "Choose how to get codes: an authenticator app or the phone's built-in passkey/prompt is best; text messages are fine.")
+        + step(4, "Save the <b>backup codes</b> it offers: print them or write them down and keep them somewhere safe at home.")
+        + step(5, "Never read a code out to someone who calls or texts you, even if they say they're the bank or tech support.")
+        + "</ol><table class='where'><tr><th>Account</th><th>Where to turn it on</th></tr>" + places + "</table>"
+        "<p class='tip'>These menus change from time to time. If one has moved, search the web for the service's name plus "
+        "'two-step verification'.</p>")
+
+    order = sorted(GUIDE_TITLES, key=lambda g: (g not in needed, list(GUIDE_TITLES).index(g)))
+    toc = "".join(f"<li><a href='{link_prefix}{g}'>{e(GUIDE_TITLES[g])}</a>"
+                  + (" <span class='onlist'>on your to-do list</span>" if g in needed else "") + "</li>" for g in order)
+    out = [f"<nav class='toc'><ol>{toc}</ol></nav>"]
+    for g in order:
+        badge = (f"<p class='forthis'>On your to-do list: {e('; '.join(needed[g][:3]))}</p>" if g in needed else "")
+        out.append(f"<section class='guide' id='{g}'><h2>{e(GUIDE_TITLES[g])}</h2>{badge}{sections[g]}</section>")
+    return "".join(out)
+
+
+GUIDE_CSS = (".toc ol{padding-left:1.3rem}.toc li{margin:.2rem 0}.onlist,.forthis{background:#fff4e5;color:#8a3b00;border-radius:6px;"
+             "padding:1px 7px;font-size:13px}.forthis{display:inline-block;margin:.2rem 0 .4rem}"
+             ".guide{background:#fff;border:1px solid #e3e6ec;border-radius:12px;padding:1rem 1.3rem;margin:1.2rem 0;break-before:page}"
+             ".guide h2{margin-top:.2rem;border:0}.guide .why{font-size:16px}.guide .meta{color:#667085;font-size:14px}"
+             ".guide ol{list-style:none;padding:0;margin:.8rem 0}.guide li{margin:0 0 1rem}"
+             ".st{display:flex;gap:.8rem;align-items:flex-start;font-size:16px}.num{flex:none;width:1.9rem;height:1.9rem;border-radius:50%;"
+             "background:#2a64b8;color:#fff;font-weight:700;display:flex;align-items:center;justify-content:center}"
+             ".picbox{margin:.5rem 0 0 2.7rem}.pic{width:100%;max-width:340px;height:auto;background:#f8fafc;border-radius:10px}"
+             ".tip{color:#667085;font-size:13px}.cols2{columns:2}.where{margin-top:.5rem}"
+             "@media print{.guide{border:0;padding:0}.toc{display:none}}")
+
+
+def render_guides(data, findings, path):
+    e = html.escape
+    page = (f"<!DOCTYPE html><html><head><meta charset='utf-8'><title>Homenet fix guides: {e(data['household'])}</title>{FAVICON}"
+            f"<style>{CSS}{BRAND_CSS}{GUIDE_CSS}</style></head><body>"
+            f"{brand_header('Fix guides', 'Step by step, in plain words')}"
+            f"<p class='muted'>{e(data['household'])} · Five common fixes, each a few minutes. The ones on your to-do list come first. "
+            "Print a guide, or keep this page open on a phone while you work. Nothing here needs special skills.</p>"
+            + guides_html(data, findings, "#") + "</body></html>")
+    with open(path, "w", encoding="utf-8") as fh:
+        fh.write(page)
+    return path
+
+
 def render_fridge(data, findings, path, tr=None):
     """One printable page: the three things to do next, in plain words."""
     e = html.escape
@@ -3280,7 +3562,10 @@ def render_fridge(data, findings, path, tr=None):
     cards = []
     for i, f in enumerate(top, 1):
         what, why = plain_words(f)
-        helper = f" <span class='who'>Router setting: ask {e(ask)} if you're unsure.</span>" if f.get("router_setting") else ""
+        gid = guide_for(f, data)
+        notes = ([f"Guide: “{e(GUIDE_TITLES[gid])}”"] if gid else []) + \
+            ([f"Router setting: ask {e(ask)} if you're unsure."] if f.get("router_setting") else [])
+        helper = f" <span class='who'>{' · '.join(notes)}</span>" if notes else ""
         cards.append(f"<div class='todo'><div class='n'>{i}</div><div><div class='what'>{e(what)}</div>"
                      f"<div class='why'>Why: {e(why)}{helper}</div></div><div class='tick'>☐ Done</div></div>")
     if not cards:
@@ -3288,12 +3573,12 @@ def render_fridge(data, findings, path, tr=None):
                      "<div class='why'>Keep the habits below going.</div></div></div>")
     more = len(findings) - len(top)
     css = ("@page{size:auto;margin:12mm}body{font:17px/1.45 -apple-system,Segoe UI,Roboto,sans-serif;color:#1d2330;max-width:760px;"
-           "margin:1.5rem auto;padding:0 1rem}h1{font-size:30px;margin:0 0 .2rem}.sub{color:#667085;margin-bottom:1.2rem}"
-           ".todo{display:flex;gap:1rem;align-items:flex-start;border:2px solid #1d2330;border-radius:14px;padding:1rem 1.1rem;"
-           "margin:.8rem 0;break-inside:avoid}.n{font-size:34px;font-weight:800;width:2.4rem;flex:none;text-align:center}"
+           "margin:1.1rem auto;padding:0 1rem}h1{font-size:30px;margin:0 0 .2rem}.sub{color:#667085;margin-bottom:1.2rem}"
+           ".todo{display:flex;gap:1rem;align-items:flex-start;border:2px solid #1d2330;border-radius:14px;padding:.8rem 1.1rem;"
+           "margin:.6rem 0;break-inside:avoid}.n{font-size:34px;font-weight:800;width:2.4rem;flex:none;text-align:center}"
            ".what{font-size:22px;font-weight:700;line-height:1.25}.why{margin-top:.3rem;color:#3a4150}.who{display:block;font-size:14px;"
            "color:#667085;margin-top:.2rem}.tick{margin-left:auto;font-size:18px;white-space:nowrap;flex:none}"
-           ".habits{margin-top:1.4rem;border-top:2px dashed #c9ced8;padding-top:.8rem}.habits li{margin:.25rem 0}"
+           ".habits{margin-top:1.1rem;border-top:2px dashed #c9ced8;padding-top:.8rem}.habits li{margin:.25rem 0}"
            ".foot{margin-top:1.2rem;font-size:15px;color:#3a4150}.grade{display:inline-block;background:" + GRADE_COLOR[g] +
            ";color:#fff;border-radius:8px;padding:0 .5rem;font-weight:700}")
     body = (f"<!DOCTYPE html><html><head><meta charset='utf-8'><title>Homenet fridge sheet: {e(data['household'])}</title>{FAVICON}"
@@ -3309,7 +3594,8 @@ def render_fridge(data, findings, path, tr=None):
                if (data.get("answers") or {}).get("guest_network") or data.get("guest_test") else
                f"<li>Before adding a new smart gadget, ask {e(ask)} about a separate guest Wi-Fi for it.</li>") +
             f"<li>Something odd (pop-ups, new devices, slow internet)? Tell {e(tell)}.</li></ul></div>"
-            f"<div class='foot'>{'Next check-up: <b>' + e(due.strftime('%B %Y')) + '</b>' if due else ''}</div>"
+            f"<div class='foot'>{'Next check-up: <b>' + e(due.strftime('%B %Y')) + '</b> · ' if due else ''}"
+            "Step-by-step guides: <b>fix-guides.html</b></div>"
             "</body></html>")
     with open(path, "w", encoding="utf-8") as fh:
         fh.write(body)
@@ -3823,7 +4109,7 @@ def render(data, findings, good, path, parked=()):
         nvis = len([v for v in tr.get("visits", []) if v.get("score") is not None])
         nextvisit = (f"<br><span class='small'>Visit {max(nvis, 1)} · next check-up suggested by "
                      f"<b>{e(due.strftime('%B %d, %Y'))}</b> ({e(why)}) · <a href='next-checkup.ics'>📅 add to calendar</a> · "
-                     f"<a href='fridge-sheet.html'>🖨️ one-page fridge sheet</a></span>")
+                     f"<a href='fridge-sheet.html'>🖨️ one-page fridge sheet</a> · <a href='fix-guides.html'>📘 fix guides</a></span>")
     parts.append(f"<div class='card score'><div class='grade' style='background:{GRADE_COLOR[g]}'>{g}</div><div>"
                  f"<b>Score {s}/100</b><br>{counts['critical']} urgent · {counts['high']} this week · "
                  f"{counts['medium']} this month · {counts['low']} good hygiene<br>"
@@ -3889,8 +4175,10 @@ def render(data, findings, good, path, parked=()):
                 meta = ("<span class='pill' style='background:#3a7bd5'>New this visit</span> " if finding_key(f) in tr["visits"][-1].get("new", [])
                         else f"<span class='small muted'>open since {e(f['first_seen'])}</span> ")
             notes = "".join(f"<div class='small muted'>📝 {e(n)}</div>" for n in f.get("notes") or [])
+            gid = guide_for(f, data)
+            glink = f"<div class='small'><a href='fix-guides.html#{gid}'>📘 Step-by-step guide: {e(GUIDE_TITLES[gid])}</a></div>" if gid else ""
             parts.append(f"<div class='f'><b><span class='box'></span>{e(f['title'])}</b>{meta}{e(f['detail'])}{notes}"
-                         f"<div class='fix'><b>Fix:</b> {fixhtml}</div></div>")
+                         f"<div class='fix'><b>Fix:</b> {fixhtml}{glink}</div></div>")
         parts.append("</div>")
 
     items = tr.get("items", {})
@@ -4436,6 +4724,70 @@ def jsonable(x):
     return x
 
 
+# Any IPv6 address written in full or shortened with "::" (global, unique-local, link-local), not a MAC address.
+GLOBAL_V6 = re.compile(
+    r"(?<![\w:.])(?:"
+    r"(?:[0-9a-fA-F]{1,4}:){7}[0-9a-fA-F]{1,4}"                                   # full
+    r"|(?:[0-9a-fA-F]{1,4}:){1,6}:(?:[0-9a-fA-F]{1,4}(?::[0-9a-fA-F]{1,4}){0,5})?"  # shortened, e.g. fe80::1, 2001:db8::
+    r"|::(?:[0-9a-fA-F]{1,4}(?::[0-9a-fA-F]{1,4}){0,6})"                          # leading ::
+    r")(?:/\d{1,3})?(?![\w:])")
+SHARE_NOTE = ("This is a copy to share with family. Private details are left out: device hardware (MAC) addresses, the "
+              "home's internet address, its IPv6 addresses and neighbours' Wi-Fi names. The fix guides are at the end.")
+
+
+def share_data(data):
+    """A copy of the scan data for a report that's safe to email: no hardware addresses, no public internet or IPv6
+    address, no neighbours' Wi-Fi names. Lookalike networks copying this home's name are kept: they're a finding."""
+    d = dict(data)
+    d["device_rooms"] = device_rooms(data)  # re-keyed by local address, since hardware addresses go
+    d["router_room"] = None
+    d["devices"] = [dict(x, mac=None) for x in data["devices"]]
+    if data.get("exposure"):
+        d["exposure"] = dict(data["exposure"], public_ip="(left out of this copy)", wan_ip=None)
+    if data.get("ipv6"):
+        d["ipv6"] = dict(data["ipv6"], prefix="(left out of this copy)", laptop_global=None,
+                         neighbours=[{k: v for k, v in n.items() if k not in ("ip6", "mac", "addresses", "global")}
+                                     for n in data["ipv6"].get("neighbours") or []])
+    survey = data.get("wifi_survey") or []
+    if survey:
+        w = data.get("wifi") or {}
+        twins, alikes = lookalikes(w.get("ssid"), w.get("security"), survey)
+        keep = {w.get("ssid")} | {n.get("ssid") for n in list(twins) + list(alikes)}
+        d["wifi_survey"] = [n if n.get("ssid") in keep else dict(n, ssid="", bssid=None) for n in survey]
+    d["_plan"] = data.get("_plan")
+    return d
+
+
+def write_share(data, findings, good, path, parked=()):
+    """share-report.html: one self-contained file to email or save as a PDF."""
+    d = share_data(data)
+    render(d, findings, good, path, parked)
+    with open(path, encoding="utf-8") as fh:
+        page = fh.read()
+    bh = brand_header("Homenet")
+    page = page.replace(bh, bh + f"<p class='card small' style='background:#f2f7ff'>🔒 {html.escape(SHARE_NOTE)}</p>", 1)
+    page = re.sub(r"<a href='(?:next-checkup\.ics|fridge-sheet\.html|fix-guides\.html)'>[^<]*</a>(?: · )?", "", page)
+    page = page.replace("href='fix-guides.html#", "href='#")
+    # the analysis also mentions some of these in to-do text and notes: take them out of the finished page too
+    secrets_ = {v for v in ((data.get("exposure") or {}).get("public_ip"), (data.get("exposure") or {}).get("wan_ip")) if v}
+    secrets_ |= {x["mac"] for x in data["devices"] if x.get("mac")}
+    secrets_ |= {n["mac"] for n in (data.get("ipv6") or {}).get("neighbours") or [] if n.get("mac")}
+    secrets_ |= {n["bssid"] for n in data.get("wifi_survey") or [] if n.get("bssid")}
+    # the same hardware addresses written with dashes or without separators
+    secrets_ |= {m.replace(":", "-") for m in list(secrets_) if m.count(":") == 5}
+    secrets_ |= {m.replace(":", "") for m in list(secrets_) if m.count(":") == 5}
+    for v in sorted(secrets_, key=len, reverse=True):
+        page = re.sub(re.escape(v), "[left out]", page, flags=re.I)
+    page = GLOBAL_V6.sub("[left out]", page)
+    page = page.replace("</style>", GUIDE_CSS + "</style>", 1)
+    page = page.replace("</body></html>", "<h2 id='guides'>Fix guides</h2>" + guides_html(d, findings, "#") +
+                        "<script>if(location.hash==='#print')addEventListener('load',function(){setTimeout(print,300)})</script>"
+                        "</body></html>")
+    with open(path, "w", encoding="utf-8") as fh:
+        fh.write(page)
+    return path
+
+
 def write_outputs(data, out_dir, stamp=None, compare_path=None, no_compare=False, source=None,
                   mode="scan", only_latest=False, home=None):
     """mode: 'scan' (new visit), 'guest' (guest test added to a scan), 'rerender', or 'track' (after marking progress)."""
@@ -4519,6 +4871,8 @@ def write_outputs(data, out_dir, stamp=None, compare_path=None, no_compare=False
                        "classified": [{"ip": d["ip"], **d["class"], "risk": d["risk"], "kev": d.get("kev")} for d in data["devices"]]},
                       fh, indent=2, default=str)
     fridge = render_fridge(data, active, os.path.join(out_dir, "fridge-sheet.html"), tr)
+    guides = render_guides(data, active, os.path.join(out_dir, "fix-guides.html"))
+    share = write_share(data, active, good, os.path.join(out_dir, "share-report.html"), parked)
     due, why = suggested_next_visit(tr)
     ics = write_ics(out_dir, data["household"], due, why, len(active))
     save_tracker(out_dir, tr)
@@ -4532,6 +4886,8 @@ def write_outputs(data, out_dir, stamp=None, compare_path=None, no_compare=False
     if not only_latest:
         print(f"  Raw data (keep private): {os.path.abspath(json_path)}")
     print(f"  Fridge sheet (print this): {os.path.abspath(fridge)}")
+    print(f"  Fix guides (step by step, with pictures): {os.path.abspath(guides)}")
+    print(f"  To send to family (private details left out; open it and Print → Save as PDF for a PDF): {os.path.abspath(share)}")
     print(f"  Next check-up {due:%B %d, %Y}; calendar reminder: {os.path.abspath(ics)}")
     print(f"  Progress tracker: {os.path.abspath(os.path.join(out_dir, 'tracker.json'))}")
     if idx:
@@ -4589,6 +4945,25 @@ def update_rooms(folder, rooms, placed, house, home, compare_path=None, no_compa
     d["_kev"] = load_kev(offline=True)
     return write_outputs(d, folder, source=src, no_compare=no_compare, compare_path=compare_path, mode="rooms",
                          only_latest=True, home=home)
+
+
+def update_device(folder, ip, label=None, room=None, home=None):
+    """Name a device and/or put it in a room in the household's latest check-up, then rebuild the report."""
+    tr0 = load_tracker(folder)
+    if not tr0.get("visits"):
+        raise ValueError("No check-ups yet for this household.")
+    src = os.path.join(folder, tr0["visits"][-1]["scan"])
+    with open(src, encoding="utf-8") as fh:
+        full = json.load(fh)
+    dev = next((d for d in full["data"]["devices"] if d["ip"] == ip), None)
+    if not dev:
+        raise ValueError("That device isn't in the latest check-up.")
+    if label:
+        dev["user_label"] = label.strip()[:60]
+        with open(src, "w", encoding="utf-8") as fh:
+            json.dump(full, fh, indent=2, default=str)
+    room = (room or "").strip()[:40]
+    return update_rooms(folder, [], {place_key(dev): room} if room else None, None, home)
 
 
 def collect_scan(opts, tr):
@@ -4895,6 +5270,7 @@ def main():
 
 
 OWN_FILES = re.compile(r"^(tracker\.json|\.tracker\.json\.tmp|latest-report\.html|fridge-sheet\.html|next-checkup\.ics|"
+                       r"fix-guides\.html|share-report\.html|"
                        r"network-report-.+\.html|network-data-.+\.json)$")
 
 
